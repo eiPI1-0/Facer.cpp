@@ -15,13 +15,17 @@ One dependency (<code>opencv_dnn</code>) · no dlib · no TensorFlow · no ONNX 
 <a href="https://github.com/eiPI1-0/Facer.cpp/stargazers"><img src="https://img.shields.io/github/stars/eiPI1-0/Facer.cpp?style=social" alt="Stars"></a>
 </p>
 
-<img src="docs/assets/demo.jpg" width="820" alt="The demo window: two faces boxed in green with 5-point landmarks and the labels alice and bob">
+<img src="docs/assets/hero.gif" width="640" alt="Clip of the live demo window: two faces boxed in green with 5-point landmarks and identity labels, drifting, one partly past the frame edge, and a burst where detection drops out and the box is carried">
 
-<p><sub>Real output of <code>./facer demo</code> on a still frame: boxes, 5-point landmarks and identity labels,
-all drawn by this repository's own code. The gallery was built from two public-domain NASA portraits
-<sup>(<a href="https://commons.wikimedia.org/wiki/File:Official_portrait_of_NASA_astronaut_Jessica_Meir_wearing_a_spacesuit_(jsc2025e078605_alt).jpg">1</a>,
-<a href="https://commons.wikimedia.org/wiki/File:NASA_Administrator_Bill_Nelson_Official_Portrait_(NHQ202105170001).jpg">2</a>)</sup>,
-enrolled as <code>alice</code> and <code>bob</code>.</sub></p>
+<p><sub>Every frame above is real output of this repository's own pipeline — detect → track → align → embed → match →
+draw — including the <i>Inference time</i> readout. The clip was assembled by pasting the two public-domain NASA
+portraits <sup>(<a href="https://commons.wikimedia.org/wiki/File:Official_portrait_of_NASA_astronaut_Jessica_Meir_wearing_a_spacesuit_(jsc2025e078605_alt).jpg">1</a>,
+<a href="https://commons.wikimedia.org/wiki/File:NASA_Administrator_Bill_Nelson_Official_Portrait_(NHQ202105170001).jpg">2</a>)</sup>
+— enrolled as <code>alice</code> and <code>bob</code> — onto a neutral background and drifting them, so the tracker is
+visible at work: frames 31–35 are a light dip, where detection loses one face and its box is carried by
+constant-velocity prediction with the label held from the last measured frame and no embedding computed there, and by
+the end <code>bob</code> sits partly past the right edge. Same scene as one crisp frame:
+<a href="docs/assets/demo.jpg"><code>demo.jpg</code></a>.</sub></p>
 
 </div>
 

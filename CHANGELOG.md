@@ -31,6 +31,17 @@ than a strict versioning scheme.
   未知子命令拒绝；`config.example.yml` 重新生成后与 `./facer --dump-config` 逐字节相同；README + `docs/*.md`
   的链接与锚点守卫 9 个文件 0 断链。
 
+### Added
+
+- **README 头图换成动图** `docs/assets/hero.gif`（4.1 MiB，640×480，62 帧 @15 fps，4.1 s）：`./facer demo` 的
+  真实画面，含它自己的 `Inference time` 读数。素材是把两张 NASA 公有领域肖像用**真检测器**裁出脸部贴片，
+  贴在中性背景上漂移 —— 刻意排了三段可看的戏：第 31–35 帧一次光照骤降（检测掉一张脸，框由匀速预测维持、
+  标签沿用上一个 measured 帧、那一帧不提特征），中段两张脸靠近到约 1.5 个脸宽，结尾 `bob` 一半出右边。
+  逐帧实测：72 帧里 tracks 恒为 2（**0 帧出现 >2 个框**），dip 那 5 帧 `measured` 由 2 降到 1，其余帧 2。
+  生成件是一次性 harness（`/tmp`，不在仓库里）：它 `#include` 了 `src/cli/demo.cpp`，所以 per-frame 流程与
+  `./facer demo` 同一份代码，只是 `imwrite` 代替 `imshow`（把按键节奏从抓帧里去掉）。
+  原静帧 `docs/assets/demo.jpg` 保留并在图注里给链接（动图有去噪与调色板量化，静帧更清晰）。
+
 ## v1.4.0 — 2026-12-01 — CI for the weight-free half, README as a front page, a 1:N tail that answers `null`
 
 ### Fixed
