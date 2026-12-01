@@ -34,10 +34,30 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install OpenCV (dnn module)
+        # Ubuntu's noble archives drop a connection mid-fetch now and then (exit 100, "Unable to
+        # fetch some archives") — that is what made the first run of this job red, not the code.
+        # Retry per file AND per run. `--fix-missing` is the wrong lever: it leaves a
+        # half-installed toolchain, and CMake then fails for a reason that looks nothing like the
+        # cause.
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libopencv-dev
-          pkg-config --modversion opencv4 || true
+          apt="sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30"
+          ok=0
+          for i in 1 2 3; do
+            if $apt update && $apt install -y --no-install-recommends libopencv-dev; then
+              ok=1
+              break
+            fi
+            echo "apt attempt $i failed (flaky archive?) - cleaning and retrying"
+            sudo apt-get clean || true
+            sleep 15
+          done
+          [ "$ok" = 1 ] || { echo "::error::could not install libopencv-dev after 3 attempts"; exit 1; }
+          pkg-config --modversion opencv4
+          # The one OpenCV module this project cannot build without. Asserting it here turns a
+          # packaging surprise into a one-line failure instead of a wall of CMake errors.
+          ls /usr/lib/*/libopencv_dnn.so*
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
