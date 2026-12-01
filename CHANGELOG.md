@@ -4,7 +4,7 @@ Notable changes to this repository. The format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses release tags rather
 than a strict versioning scheme.
 
-## Unreleased
+## v1.4.0 — 2026-12-01 — CI for the weight-free half, README as a front page, a 1:N tail that answers `null`
 
 ### Fixed
 
