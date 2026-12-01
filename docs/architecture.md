@@ -106,7 +106,16 @@ header would export the whole namespace to every includer.
 
 ### How changes are validated
 
-`make && ctest` is the cheap gate (no weights, under a second). Beyond it, verification is:
+`make && ctest` is the cheap gate (no weights, under a second), and CI runs exactly that gate on every
+push and PR: `.github/workflows/ci.yml` installs the distro `libopencv-dev` on ubuntu-24.04, configures
+Release, builds, runs `ctest`, then guards two things a reviewer would otherwise eyeball —
+`./main --dump-config` byte-equals `config.example.yml` (a knob renamed without regenerating the example
+fails the job), and `./main compaer` is rejected as an unknown subcommand instead of opened as a video
+source. CI **never fetches weights or photos**, so it proves nothing about accuracy or latency; those
+numbers are claims about a specific model on a specific machine, and the recipes below are how they are
+checked — by hand, with the commands written out so a reviewer can repeat them.
+
+Beyond the gate, verification is:
 `./main 1` (expect `Loaded N person(s)` followed by `Cannot open source: 1` and a non-zero
 exit), then a throwaway program in `build/` linked against
 `../src/core/{engine,priorbox,detector_head,utils}.cpp` that registers from `./data/` and

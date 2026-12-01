@@ -40,8 +40,12 @@ Related: [evaluation.md](evaluation.md), [models.md](models.md), [architecture.m
   through the augmentation harness, so it is not the default.
 - Five `ctest` targets cover the decode gates, the tracker harness, admission accounting, the
   evaluation report, and the source layout itself (`layers`: include direction plus "every
-  `.cpp` is listed in `CMakeLists.txt`") — all without model weights, in ~0.7 s. There is still no
-  CI runner and no lint config, and the accuracy path is exercised only by `./main evaluate`,
-  which needs a real dataset and is therefore run by hand.
+  `.cpp` is listed in `CMakeLists.txt`") — all without model weights, in ~0.7 s. CI
+  (`.github/workflows/ci.yml`: ubuntu-24.04 + distro `libopencv-dev`) runs exactly those five on every
+  push, plus two guards a human used to eyeball — `./main --dump-config` byte-equals
+  `config.example.yml`, and `./main compaer` is refused as an unknown subcommand. It fetches no weights
+  and no photos, so there is still no CI for accuracy, latency or serving behaviour, and no lint config;
+  the accuracy path is exercised only by `./main evaluate`, which needs a real dataset and is therefore
+  run by hand.
 
 ---

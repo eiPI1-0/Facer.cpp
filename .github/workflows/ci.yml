@@ -1,0 +1,68 @@
+name: build
+
+# What this workflow can and cannot prove.
+#
+# It builds the binary against a distro OpenCV and runs the five `ctest` targets — the checks
+# that need **no model weights, no photos and no network**. That covers the decode gates, the
+# tracker scenarios, admission accounting, the evaluation report and the source-layout guard,
+# plus two things a human would otherwise check by hand: `--dump-config` still equals
+# `config.example.yml`, and the CLI still refuses an unknown subcommand.
+#
+# It does **not** reproduce the README's measured numbers: those need `build/models/` (gitignored)
+# and a dataset, so they stay hand-run recipes with their commands written out in the repo.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ubuntu-24.04 · OpenCV from apt · ctest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OpenCV (dnn module)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libopencv-dev
+          pkg-config --modversion opencv4 || true
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: ctest — 5 targets, no weights needed
+        working-directory: build
+        run: ctest --output-on-failure
+
+      - name: config.example.yml is the dump (drift guard)
+        run: |
+          build/main --dump-config > /tmp/dump.yml
+          # A knob added or renamed without regenerating the example shows up here, not in review.
+          diff -u config.example.yml /tmp/dump.yml
+
+      - name: CLI smoke — help works, a typo is rejected
+        run: |
+          build/main --help > /dev/null
+          # `compaer` must be an unknown subcommand, not a video source that fails to open.
+          if build/main compaer > /tmp/typo.log 2>&1; then
+            echo "::error::an unknown subcommand was accepted (exit 0)"
+            cat /tmp/typo.log
+            exit 1
+          fi
+          grep -q "Unknown subcommand" /tmp/typo.log
+          cat /tmp/typo.log
