@@ -66,8 +66,8 @@ detected, aligned and embedded; the per-person feature is the mean of the
 Add people from the command line — validation happens before anything is written:
 
 ```sh
-./main enroll --name BruceLi --dry-run a.jpg b.jpg   # validate, write nothing (default)
-./main enroll --name BruceLi --yes a.jpg b.jpg       # copy into data/BruceLi/
+./main enroll --name alice --dry-run a.jpg b.jpg   # validate, write nothing (default)
+./main enroll --name alice --yes a.jpg b.jpg        # copy into data/alice/
 ```
 
 `--yes` copies only the photos that contain a usable face, never clobbers an existing file

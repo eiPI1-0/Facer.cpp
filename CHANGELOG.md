@@ -6,6 +6,23 @@ than a strict versioning scheme.
 
 ## Unreleased
 
+### Fixed
+
+- **`docs/interfaces.md` 的示例换掉了无法复核的锚点，并重新测了一遍。** 旧示例钉在
+  `data/BruceLi/photo.jpg` / `data/personB/photo.jpg` 上，而后者在本地 gallery 里已经不存在 ——
+  那是一条复制即失败的指令，而且把真实同事的名字放进对外文档。现在示例钉在 README 截图用的那两张
+  公有领域 NASA 肖像（`alice` / `bob`）上，数字是重测的：CLI `compare`、MCP `compare_faces`、以及
+  喂 `identify --include embedding` 返回的向量的 HTTP `/v1/compare`，三条接口对同一对照片给出同一个
+  `-0.028715`。
+- **`/v1/compare` 的入参写清楚了**：它收的是两个特征向量（`{"a":[512 floats],"b":[...]}`），不是图片。
+  旧句子把三个接口并列说成"同一对照片"，读起来像它也收图片。
+- **`./main verify --help` 里的示例阈值还是 `0.20`** —— 默认值自 v1.2.0 起是 `0.45`；帮助文本现在打
+  `0.4500`。
+- README 与 `docs/limitations.md` 不再说"仓库里带了样本数据"：改点名那个两身份示例图库，并明说仓库里
+  没有带标注的人脸数据集，精度数字全部来自 LFW、手工跑。`docs/interfaces.md` 补了一句
+  `identify` 的实际行为：`top_k` 会滤掉低于请求参数 `min_score`（默认 0）的库内条目 —— 所以一个
+  `-0.029` 的不相关人脸不会出现在 `top_k` 里。
+
 ### Added
 
 - **CI** (`.github/workflows/ci.yml`): ubuntu-24.04 with the distro `libopencv-dev`, a Release build,

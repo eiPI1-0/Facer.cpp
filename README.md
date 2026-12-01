@@ -332,8 +332,10 @@ range. [docs/configuration.md](docs/configuration.md).
 - **Recognition is an O(N) scan**, and the real ceiling at large N is accuracy, not compute:
   FAR = 1e-3 at 610 people wants threshold ≈ 0.71, which already rejects 29% of genuine faces. A
   gallery of thousands needs a stronger embedder, not a faster index.
-- **No accuracy claim beyond what is measured here.** `data/` holds two identities — a regression
-  signal, not a benchmark.
+- **No accuracy claim beyond what is measured here.** The example gallery behind the screenshot and the
+  doc examples holds two identities, one photo each (the public-domain NASA portraits, enrolled as
+  `alice` and `bob`) — a regression signal, not a benchmark. There is no labeled face dataset in the
+  repo; every accuracy number comes from LFW through `./main evaluate`, run by hand.
 - **CI covers the weight-free half only.** `.github/workflows/ci.yml` builds against a distro OpenCV on
   ubuntu-24.04 and runs the five `ctest` targets plus the config-dump and CLI guards — no weights, no
   photos, no network, so it proves nothing about accuracy or latency. Those numbers stay hand-run

@@ -29,8 +29,10 @@ Related: [evaluation.md](evaluation.md), [models.md](models.md), [architecture.m
   ([Choosing the recognition threshold](evaluation.md#choosing-the-recognition-threshold-measured-not-chosen)).
   A gallery of thousands needs a stronger embedder and/or a two-stage search (ANN candidate set,
   then re-verify at a per-candidate threshold), not just an index.
-- The shipped sample data contains 2 identities with 1 photo each — useful as a regression
-  signal, **not** an accuracy benchmark.
+- The example gallery the docs and the screenshot use holds 2 identities with 1 photo each (the
+  public-domain NASA portraits, enrolled as `alice` and `bob`) — useful as a regression signal,
+  **not** an accuracy benchmark. Nothing in the repo is a labeled face dataset; the accuracy numbers
+  come from LFW via `./main evaluate`, which needs the corpus downloaded separately and is run by hand.
 - The pinned **fused** YuNet export computes its last level unreliably under OpenCV 4.13:
   6 of its 1076 anchors (stride 64) come out buffer-state dependent — per Net instance, and
   stable for that instance — which is how `nan` scores and ghost boxes once reached clients.
