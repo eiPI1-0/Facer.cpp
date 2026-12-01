@@ -5,7 +5,7 @@
 
 #include "app/config.hpp"
 
-namespace facerec {
+namespace facer {
 
 // MCP 传输方式。
 enum class McpTransport {
@@ -38,6 +38,6 @@ struct McpOptions {
 // 阻塞运行 MCP 服务端，返回进程退出码。
 int run_mcp(const PipelineConfig& cfg, const McpOptions& opt);
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_MCP_HPP

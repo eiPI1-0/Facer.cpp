@@ -17,8 +17,8 @@
 #include <utility>
 #include <vector>
 
-// .cpp 里用 using-directive（头文件里绝不）：内核在 `facerec::`，见 RFPLAN §6.1。
-using namespace facerec;
+// .cpp 里用 using-directive（头文件里绝不）：内核在 `facer::`，见 RFPLAN §6.1。
+using namespace facer;
 
 using namespace cv;
 
@@ -49,7 +49,7 @@ FrameOut recognize_frame(Recognizer& rec,
                          const std::vector<TrackView>& tracks,
                          long frame_no,
                          int max_lost,
-                         const facerec::Gallery& gallery,
+                         const facer::Gallery& gallery,
                          float recogn_thresh,
                          const cv::Mat& im,
                          FeatureExtractor& extractor,
@@ -134,7 +134,7 @@ int run_pipeline(const PipelineConfig& cfg, const std::string& source) {
 
     bool gallery_rebuilt = false;
     std::string gallery_err;
-    facerec::Gallery gallery = facerec::Gallery::load_or_build(
+    facer::Gallery gallery = facer::Gallery::load_or_build(
         cfg, detector, extractor, display_shape, rfactor, &gallery_rebuilt, &gallery_err);
     if (!gallery_err.empty()) std::cerr << "gallery: " << gallery_err << std::endl;
     std::cout << "Loaded " << gallery.size() << " person(s) from " << cfg.data_dir
@@ -178,7 +178,7 @@ int run_pipeline(const PipelineConfig& cfg, const std::string& source) {
     Recognizer recognizer;
     long frame_no = 0;
 
-    String title = "FaceRecognition@eipi10";
+    String title = "Facer.cpp@eipi10";
 
     while (true) {
         cap >> im;
@@ -232,8 +232,8 @@ int run_pipeline(const PipelineConfig& cfg, const std::string& source) {
 
 }  // namespace
 
-// 演示用实时循环（摄像头/图片/视频 + 窗口 + 画框）。保留原样，供 `facerec demo`
-// 与旧命令行形式 `./main 0` 使用；生产路径是 identify/enroll/serve/mcp。
+// 演示用实时循环（摄像头/图片/视频 + 窗口 + 画框）。保留原样，供 `facer demo`
+// 与旧命令行形式 `./facer 0` 使用；生产路径是 identify/enroll/serve/mcp。
 int run_demo(int argc, char *argv[])
 {
     // 全部可调项的唯一来源是 PipelineConfig；key 名单见 config.cpp 的 knob 表。

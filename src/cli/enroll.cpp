@@ -11,8 +11,8 @@
 #include <string>
 #include <vector>
 
-// .cpp 里用 using-directive（头文件里绝不）：内核在 `facerec::`，见 RFPLAN §6.1。
-using namespace facerec;
+// .cpp 里用 using-directive（头文件里绝不）：内核在 `facer::`，见 RFPLAN §6.1。
+using namespace facer;
 
 using namespace cli;   // 实现文件内引入，不污染任何头文件
 
@@ -47,7 +47,7 @@ int cmd_enroll(int argc, char* argv[]) {
     }
 
     if (show_help) {
-        std::cout << "Usage: facerec enroll --name <person> [--dry-run|--yes] <photo> ...\n"
+        std::cout << "Usage: facer enroll --name <person> [--dry-run|--yes] <photo> ...\n"
                   << "  --dry-run (default) validate photos, print the plan, write nothing\n"
                   << "  --yes              copy the photos that contain a usable face into\n"
                   << "                     <data_dir>/<person>/ (the next run rebuilds the gallery index)\n";
@@ -70,7 +70,7 @@ int cmd_enroll(int argc, char* argv[]) {
     // 是注册接口最坏的错（调用者以为人已入库）。现在它真的复制照片，并且把
     // 没有可用脸的排除在外。
     try {
-        facerec::Pipeline pipeline(cfg);
+        facer::Pipeline pipeline(cfg);
         std::vector<std::pair<std::string, bool>> checked;   // photo -> 是否含可用脸
         int with_face = 0;
         for (const auto& p : photos) {
@@ -80,10 +80,10 @@ int cmd_enroll(int argc, char* argv[]) {
                 checked.emplace_back(p, false);
                 continue;
             }
-            facerec::IdentifyOptions opt;   // 只要检测/对齐，不需要候选
-            facerec::IdentifyResult r = pipeline.identify(img, opt, p);
+            facer::IdentifyOptions opt;   // 只要检测/对齐，不需要候选
+            facer::IdentifyResult r = pipeline.identify(img, opt, p);
             const bool ok = std::any_of(r.faces.begin(), r.faces.end(),
-                                        [](const facerec::FaceResult& f) { return f.aligned; });
+                                        [](const facer::FaceResult& f) { return f.aligned; });
             if (ok) ++with_face;
             checked.emplace_back(p, ok);
         }
@@ -135,30 +135,30 @@ int cmd_enroll(int argc, char* argv[]) {
             }
         }
 
-        std::cout << "{\"status\":\"ok\",\"person\":\"" << facerec::json_escape(person)
+        std::cout << "{\"status\":\"ok\",\"person\":\"" << facer::json_escape(person)
                   << "\",\"photos_total\":" << photos.size()
                   << ",\"photos_with_face\":" << with_face
                   << ",\"dry_run\":" << (dry_run ? "true" : "false")
                   << ",\"gallery_size\":" << pipeline.gallery_size()
-                  << ",\"gallery_dir\":\"" << facerec::json_escape(cfg.data_dir + person) << "\""
+                  << ",\"gallery_dir\":\"" << facer::json_escape(cfg.data_dir + person) << "\""
                   << ",\"written\":[";
         for (size_t i = 0; i < written.size(); ++i) {
-            std::cout << (i ? "," : "") << "\"" << facerec::json_escape(written[i]) << "\"";
+            std::cout << (i ? "," : "") << "\"" << facer::json_escape(written[i]) << "\"";
         }
         std::cout << "],\"skipped\":[";
         for (size_t i = 0; i < skipped.size(); ++i) {
-            std::cout << (i ? "," : "") << "\"" << facerec::json_escape(skipped[i]) << "\"";
+            std::cout << (i ? "," : "") << "\"" << facer::json_escape(skipped[i]) << "\"";
         }
         std::cout << "]";
         if (dry_run) {
             // dry-run 时把"真正执行会发生什么"写清楚，而不是只报计划名。
-            std::cout << ",\"would_write_to\":\"" << facerec::json_escape(cfg.data_dir + name)
+            std::cout << ",\"would_write_to\":\"" << facer::json_escape(cfg.data_dir + name)
                       << "\"";
         }
         std::cout << ",\"reload\":\"a running server keeps its in-memory gallery; restart to "
                      "load new photos\"}" << std::endl;
     } catch (const cv::Exception& e) {
-        std::cout << facerec::error_to_json(e.what(), "pipeline_error") << std::endl;
+        std::cout << facer::error_to_json(e.what(), "pipeline_error") << std::endl;
         return 3;
     }
     return 0;

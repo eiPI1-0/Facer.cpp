@@ -10,14 +10,14 @@
 #include <string>
 #include <vector>
 
-// .cpp 里用 using-directive（头文件里绝不）：内核在 `facerec::`，见 RFPLAN §6.1。
-using namespace facerec;
+// .cpp 里用 using-directive（头文件里绝不）：内核在 `facer::`，见 RFPLAN §6.1。
+using namespace facer;
 
 using namespace cli;   // 实现文件内引入，不污染任何头文件
 
 void verify_usage() {
     std::cout
-        << "Usage: facerec verify <img> --name <person> [options]\n"
+        << "Usage: facer verify <img> --name <person> [options]\n"
         << "\nOptions:\n"
         << "  --name <person>           要验证的身份（必填）\n"
         << "  --config <path>           配置文件\n"
@@ -85,17 +85,17 @@ int cmd_verify(int argc, char* argv[]) {
     if (!check_assets(cfg)) return -1;
 
     try {
-        facerec::Pipeline pipeline(cfg);
+        facer::Pipeline pipeline(cfg);
         cv::Mat img = cv::imread(img_path, cv::IMREAD_COLOR);
         if (img.empty()) {
-            std::cout << facerec::error_to_json("cannot read image: " + img_path, "bad_image")
+            std::cout << facer::error_to_json("cannot read image: " + img_path, "bad_image")
                       << std::endl;
             return 2;
         }
 
         cv::Mat feat = pipeline.embed_image(img, 0);
         if (feat.empty()) {
-            std::cout << facerec::error_to_json("no face detected in the image", "no_face")
+            std::cout << facer::error_to_json("no face detected in the image", "no_face")
                       << std::endl;
             return 2;
         }
@@ -109,16 +109,16 @@ int cmd_verify(int argc, char* argv[]) {
 
         const bool verified = above_thresh && name == person;
         std::cout << "{\"status\":\"ok\",\"verified\":" << (verified ? "true" : "false")
-                  << ",\"cosine\":" << facerec::format_float(score, 6)
-                  << ",\"matched\":\"" << facerec::json_escape(name) << "\","
-                  << "\"person\":\"" << facerec::json_escape(person) << "\","
-                  << "\"threshold\":" << facerec::format_float(cfg.recogn_thresh, 4) << ","
-                  << "\"image\":\"" << facerec::json_escape(img_path) << "\"}"
+                  << ",\"cosine\":" << facer::format_float(score, 6)
+                  << ",\"matched\":\"" << facer::json_escape(name) << "\","
+                  << "\"person\":\"" << facer::json_escape(person) << "\","
+                  << "\"threshold\":" << facer::format_float(cfg.recogn_thresh, 4) << ","
+                  << "\"image\":\"" << facer::json_escape(img_path) << "\"}"
                   << std::endl;
         // “不”是一个合法答案，但退出码不能装作成功：见 verify_usage。
         return verified ? 0 : 1;
     } catch (const cv::Exception& e) {
-        std::cout << facerec::error_to_json(e.what(), "pipeline_error") << std::endl;
+        std::cout << facer::error_to_json(e.what(), "pipeline_error") << std::endl;
         return 3;
     }
 }

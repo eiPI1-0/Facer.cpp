@@ -7,7 +7,7 @@
 #include <iostream>
 #include <sstream>
 
-namespace facerec {
+namespace facer {
 
 namespace {
 
@@ -142,4 +142,4 @@ void Log::event(LogLevel level, const char* name, const std::string& fields) con
     write_line(os.str());
 }
 
-}  // namespace facerec
+}  // namespace facer

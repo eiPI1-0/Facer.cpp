@@ -39,7 +39,7 @@
 #endif
 #include <httplib.h>
 
-namespace facerec {
+namespace facer {
 
 namespace {
 
@@ -168,7 +168,7 @@ int listen_with_signals(::httplib::Server& svr, const std::string& host, int por
     // 现象是"时灵时不灵"，日志里什么都没有。
     //   默认：SO_REUSEADDR 开（重启不受 TIME_WAIT 影响）+ SO_REUSEPORT 关
     //         -> 端口被活着的监听者占用时立刻 EADDRINUSE，启动失败并说明原因。
-    //   --reuseport：显式打开，用于多进程同端口横向扩展（见 deploy/facerec@.service）。
+    //   --reuseport：显式打开，用于多进程同端口横向扩展（见 deploy/facer@.service）。
     svr.set_socket_options([reuseport](socket_t sock) {
         const int yes = 1, on = reuseport ? 1 : 0;
         setsockopt(sock, SOL_SOCKET, SO_REUSEADDR,
@@ -265,7 +265,7 @@ int run_server(const PipelineConfig& cfg, const ServerOptions& opt) {
         std::cerr << "Refusing to listen on " << opt.host << " without authentication.\n"
                   << "  Either bind loopback (--host 127.0.0.1) and put a reverse proxy in "
                      "front, or set auth.tokens_file.\n"
-                  << "  Create a token table:  ./main token --name admin --tokens-file "
+                  << "  Create a token table:  ./facer token --name admin --tokens-file "
                      "./tokens.txt" << std::endl;
         return -1;
     }
@@ -327,7 +327,7 @@ int run_server(const PipelineConfig& cfg, const ServerOptions& opt) {
     // 变成准入点。
     const int http_threads = opt.http_threads > 0 ? opt.http_threads : workers;
     svr.new_task_queue = [http_threads, &opt, &metrics] {
-        return new facerec::TimedTaskQueue(
+        return new facer::TimedTaskQueue(
             http_threads, static_cast<size_t>(opt.queue_max_pending),
             [&metrics](double wait_ms) { metrics.queue_wait_ms.observe(wait_ms); },
             // 触顶时 httplib 自己**不计数也不记日志**（与当年 backlog=5 同构：拒绝在服务端
@@ -349,11 +349,11 @@ int run_server(const PipelineConfig& cfg, const ServerOptions& opt) {
         // 缓存命中率来自 cache 自己的原子计数，比在这里重复计数少一处偏差。
         const ResultCache::Stats st = cache.stats();
         std::string body = metrics.to_prometheus();
-        body += "# HELP facerec_cache_entries Resident cache entries\n";
-        body += "# TYPE facerec_cache_entries gauge\nfacerec_cache_entries " +
+        body += "# HELP facer_cache_entries Resident cache entries\n";
+        body += "# TYPE facer_cache_entries gauge\nfacer_cache_entries " +
                 std::to_string(st.entries) + "\n";
-        body += "# HELP facerec_cache_bytes Resident cache bytes\n";
-        body += "# TYPE facerec_cache_bytes gauge\nfacerec_cache_bytes " +
+        body += "# HELP facer_cache_bytes Resident cache bytes\n";
+        body += "# TYPE facer_cache_bytes gauge\nfacer_cache_bytes " +
                 std::to_string(st.bytes) + "\n";
         res.set_content(body, "text/plain; version=0.0.4; charset=utf-8");
     });
@@ -578,4 +578,4 @@ int run_server(const PipelineConfig& cfg, const ServerOptions& opt) {
     return 0;
 }
 
-}  // namespace facerec
+}  // namespace facer

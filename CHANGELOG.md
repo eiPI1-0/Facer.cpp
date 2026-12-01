@@ -4,6 +4,33 @@ Notable changes to this repository. The format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses release tags rather
 than a strict versioning scheme.
 
+## Unreleased
+
+### Changed
+
+- **仓库改名 `Facer.cpp`**（GitHub 上已改，旧 URL `.../FaceRecognition` 现在 301 到新地址）。名字这次落到了
+  代码里：CMake `project(Facer)`，**可执行文件 `main` → `facer`**（`build/facer`、`./facer demo`；
+  `--help` 里的 usage 打的是 `argv[0]`，所以帮助文本自己跟上，无需改字符串）。
+- **库 target `facerec_common|core|app|serve|httplib` → `facer_*`**，根目录变量 `FACEREC_ROOT` →
+  `FACER_ROOT`，C++ 命名空间 `facerec` → `facer`。这三样只影响用 `add_subdirectory` 嵌进自己工程、
+  并且手写 `facerec::` / `facerec_core` 的人（本仓库不 `install()`、不 `export()`，所以没有别的通道）。
+- **`/metrics` 前缀 `facerec_*` → `facer_*`** —— 这条在 wire 上，所以按破坏性改动记，给一条迁移命令：
+  `sed -i 's/facerec_/facer_/g' dashboard.json`。新前缀已实测（起服务 curl `/metrics`：
+  `# HELP facer_http_requests_total …`、`facer_faces_detected_total`、`facer_queue_wait_ms`）。
+  `/readyz` 与 `startup` 审计行的字段名（`far_1n_estimate` / `far_1n_resolution` / …）**没变**，实测过。
+- **部署件同名化**：`deploy/systemd/facerec@.service` → `facer@.service`、`deploy/nginx/facerec.conf` →
+  `facer.conf`、镜像 `facerec:1.2.0` → `facer:1.4.0`、`/opt/facerec` → `/opt/facer`、
+  `/etc/facerec.yml` → `/etc/facer.yml`、`/etc/facerec/tokens` → `/etc/facer/tokens`、运行用户
+  `facerec` → `facer`。顺带修掉一处过去不得不解释的别扭（"target 叫 `main`，装出去叫 `facerec`"）——
+  现在 target 名与安装名是同一个。
+- 演示窗口标题 `FaceRecognition@eipi10` → `Facer.cpp@eipi10`。README 截图不受影响：`docs/assets/demo.jpg`
+  是 960×720 的画面本身，不含窗口边框，旧标题从来没出现在图里。
+- 刻意**没**改的：`src/main.cpp` 这个文件名（它就是入口，`scripts/check_layers.py` 的层序表按它算第 5 层）；
+  以及 `PLAN.md` / `RFPLAN.md` / 本文件里带日期的旧标识 —— 那是当时的决定，不改写历史。
+- 验证：clean reconfigure（target 改名必须）+ `make` + **ctest 5/5（0.75 s）**；`./facer compaer` 仍被当
+  未知子命令拒绝；`config.example.yml` 重新生成后与 `./facer --dump-config` 逐字节相同；README + `docs/*.md`
+  的链接与锚点守卫 9 个文件 0 断链。
+
 ## v1.4.0 — 2026-12-01 — CI for the weight-free half, README as a front page, a 1:N tail that answers `null`
 
 ### Fixed

@@ -10,7 +10,7 @@ Related: the [architecture](architecture.md) of the serving layer, [configuratio
 ### serve — HTTP service
 
 ```sh
-./main serve --port 8080 --workers 8          # workers = concurrent requests
+./facer serve --port 8080 --workers 8          # workers = concurrent requests
 curl -X POST --data-binary @photo.jpg -H 'Content-Type: image/jpeg' \
      localhost:8080/v1/identify
 curl -X POST -H 'Content-Type: application/json' \
@@ -80,8 +80,8 @@ that cannot be forgotten, because it is a bind constraint rather than a flag —
 non-loopback `--host` without a token table refuses to start**:
 
 ```sh
-./main token --name ci --tokens-file ./tokens.txt    # prints the token once; stores only its sha256
-./main serve --host 0.0.0.0 --port 8080 --set auth.tokens_file=./tokens.txt
+./facer token --name ci --tokens-file ./tokens.txt    # prints the token once; stores only its sha256
+./facer serve --host 0.0.0.0 --port 8080 --set auth.tokens_file=./tokens.txt
 curl -H "Authorization: Bearer <token>" -X POST --data-binary @photo.jpg \
      -H 'Content-Type: image/jpeg' localhost:8080/v1/identify
 ```
@@ -100,18 +100,18 @@ silent brute-force attempt is exactly what you cannot afford:
 
 Query lines deliberately carry **no person id, no matched name, no embedding, no image bytes**:
 an audit log that maps requests to identities is a second biometric database with none of the
-protections. Enrollment *is* attributable (`./main enroll` logs the person and the files it
+protections. Enrollment *is* attributable (`./facer enroll` logs the person and the files it
 wrote), because writing a template is the irreversible act.
 
 **Operational notes**
 
-- `GET /metrics` — Prometheus text: `facerec_http_requests_total{path,status}` (every route,
+- `GET /metrics` — Prometheus text: `facer_http_requests_total{path,status}` (every route,
   every status: 401/400/413/503/500 all visible; `path` is a **fixed** whitelist, anything
   unrecognised collapses into `path="other"` so a scanner cannot inflate label cardinality),
-  `facerec_faces_detected_total`, `facerec_matches_known_total` / `..._unknown_total`,
-  `facerec_cache_hits_total` / `..._misses_total` / `..._evictions_total`, and histograms
-  `facerec_decode_ms`, `facerec_detect_ms`, `facerec_embed_ms`, `facerec_request_ms`,
-  `facerec_match_score`.
+  `facer_faces_detected_total`, `facer_matches_known_total` / `..._unknown_total`,
+  `facer_cache_hits_total` / `..._misses_total` / `..._evictions_total`, and histograms
+  `facer_decode_ms`, `facer_detect_ms`, `facer_embed_ms`, `facer_request_ms`,
+  `facer_match_score`.
   Request counting happens in **one** place — the access-log hook in `src/serve/auth.cpp` — so a new
   route can never be under-counted and an early-return branch can never be missed.
   Note: counters are **per process**; with `--reuseport` a scrape lands on one arbitrary
@@ -134,7 +134,7 @@ wrote), because writing a template is the irreversible act.
 - **The unit of concurrency is the connection, not the request.** httplib queues one task per
   accepted connection, and that task serves up to `keep_alive_max_count` requests — while holding
   a worker thread, blocked in `read` for up to `read_timeout` (10 s) between them. Measured: 12
-  requests over **one** keep-alive connection raise `facerec_queue_wait_ms_count` by **1**; the
+  requests over **one** keep-alive connection raise `facer_queue_wait_ms_count` by **1**; the
   same 12 over 12 connections raise it by **12**. So `--http-threads` should be sized against
   expected concurrent *connections*: `N` persistent clients and fewer threads than that means
   head-of-line blocking by connection, not by request.
@@ -168,15 +168,15 @@ wrote), because writing a template is the irreversible act.
   needed to diagnose it. This exemption is **path-based, so it only exists at the HTTP layer**.
 - `--queue-max-pending` (default 0 = unbounded) is the resource backstop: a hard cap on
   connections waiting in front of the workers. Measured with `--workers 2 --queue-max-pending 4`
-  and 30 simultaneous arrivals: **6 served, 24 connections closed, `facerec_queue_dropped_total 24`**.
+  and 30 simultaneous arrivals: **6 served, 24 connections closed, `facer_queue_dropped_total 24`**.
   The client sees a broken pipe, **not** a 503 — at that point the request has not been parsed, so
   no HTTP answer is possible. **Measured hazard:** in that same run, 5 concurrent `/healthz`
   requests were **all dropped** (0×200). A connection-level drop cannot honour the path exemption,
   so turning this on puts liveness probes at risk; that is why the default is off and why the
   deadline is the primary control. Protecting probes at the connection level would need a separate
   listener, not a bigger cap.
-- `facerec_queue_wait_ms` is a **histogram over connections**; `facerec_queue_expired_total` and
-  `facerec_queue_dropped_total` are the two shed paths at the two admission points. `pool_busy`
+- `facer_queue_wait_ms` is a **histogram over connections**; `facer_queue_expired_total` and
+  `facer_queue_dropped_total` are the two shed paths at the two admission points. `pool_busy`
   events now carry `queued_ms`, `budget_ms` and `deadline_ms`, because "used the whole budget in
   the queue" and "queue was instant, pool was empty" are different faults with different fixes.
 - The MCP HTTP transport follows the same rules (same hook, same budget); stdio never enters a
@@ -186,12 +186,12 @@ wrote), because writing a template is the irreversible act.
   cpp-httplib's default of 5 makes the kernel drop SYNs past 5 simultaneous connects, which
   shows up as a mysterious ~1 s latency tail that server-side timings do not explain.
 - **Auth is a binding constraint, not a switch.** Tokens live in `auth.tokens_file`
-  (`name:sha256:<64 hex>` per line, created `0600` by `./main token --name <caller>`; the token
+  (`name:sha256:<64 hex>` per line, created `0600` by `./facer token --name <caller>`; the token
   itself is printed once and never stored). Every route except `/healthz` and `/readyz` requires
   `Authorization: Bearer <token>`. Binding a **non-loopback** `--host` with no token table
   **refuses to start** — so `--host 0.0.0.0` can never be a silent open door. A 401 always writes
   an audit line (with peer address and whether a token was presented), even under `--quiet`.
-- TLS is still the reverse proxy's job (`deploy/nginx/facerec.conf` terminates it and proxies to
+- TLS is still the reverse proxy's job (`deploy/nginx/facer.conf` terminates it and proxies to
   a loopback-bound instance). `--max-request-mb` and the pixel cap reject oversized /
   decompression-bomb bodies before decoding.
 - `paths.gallery_index` holds **plaintext 512-d templates plus names**, so it is created `0600`
@@ -212,8 +212,8 @@ Three files in `deploy/`, each doing one job:
 | File | Job |
 |---|---|
 | `deploy/Dockerfile` | multi-stage image: build stage carries `opencv-devel`, runtime carries only `libopencv413` + the binary. Non-root, `serve` as ENTRYPOINT, assets and index on volumes. |
-| `deploy/systemd/facerec@.service` | template unit. `systemctl start facerec@{1..4}` starts four processes on one port; `--reuseport` lets the kernel distribute connections. |
-| `deploy/nginx/facerec.conf` | TLS termination, `/metrics` restricted to private ranges, everything else proxied to a loopback-bound instance. |
+| `deploy/systemd/facer@.service` | template unit. `systemctl start facer@{1..4}` starts four processes on one port; `--reuseport` lets the kernel distribute connections. |
+| `deploy/nginx/facer.conf` | TLS termination, `/metrics` restricted to private ranges, everything else proxied to a loopback-bound instance. |
 
 **Scale out, not up.** One process already uses every core (one pipeline per worker), so the
 axis that matters is *processes*, and `--reuseport` is what makes that a one-flag change: each
@@ -234,7 +234,7 @@ Verified here: two processes on one port, `ss -lnt` shows two LISTEN lines, and 
 - The runtime dependency on openSUSE Leap 16 is the **single** `libopencv413` package — there is no
   per-module `libopencv_core413` (§ note: `rpm -qf /usr/lib64/libopencv_core.so.413`).
 
-The CMake target is named `main`; the Dockerfile and the systemd unit install it as `facerec`.
+The CMake target is named `main`; the Dockerfile and the systemd unit install it as `facer`.
 
 ## Performance (this machine, CPU, single face)
 

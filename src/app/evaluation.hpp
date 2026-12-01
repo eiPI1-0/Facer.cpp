@@ -22,7 +22,7 @@
 // 不是"偏松"，而是**不会随 gallery 变大而自动收紧**。
 // ---------------------------------------------------------------------------
 
-namespace facerec {
+namespace facer {
 
 // 分数分布：[-1,1] 上的等宽直方图。一次评测会产出百万级分数对；排序要 O(n log n)
 // 加 8 字节/对的内存，而直方图内存固定（4001 个计数器 = 32 KB），阈值分辨率
@@ -121,6 +121,6 @@ double pair_rate_for_one_n_far(double target_far, size_t comparisons);
 EvalReport evaluate_dataset(const std::vector<EvalPerson>& people,
                             const std::vector<double>& thresholds = {});
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_EVALUATION_HPP

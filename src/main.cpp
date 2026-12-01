@@ -8,7 +8,7 @@
 // 顶层 usage。**定义在入口而不是 cli/**：下面的命令名单就是分发表，两者必须同时改，
 // 分开写就会有一个说谎（cli/* 里的每个命令文件另有自己的 --help）。
 void print_usage(const char* argv0) {
-    std::cout << "facerec - face detection + recognition pipeline\n"
+    std::cout << "facer - face detection + recognition pipeline\n"
               << "Usage: " << argv0 << " <command> [options]\n"
               << "\nCommands:\n"
               << "  identify  --image <path> [options]   单帧无状态人脸识别，JSON 输出到 stdout\n"
@@ -60,15 +60,15 @@ int main(int argc, char *argv[])
         return run_demo(argc - 1, argv + 1);
     }
 
-    // 兼容旧形式：`./main 0`、`./main photo.jpg`，以及 `./main --dump-config` 这类
+    // 兼容旧形式：`./facer 0`、`./facer photo.jpg`，以及 `./facer --dump-config` 这类
     // 纯选项调用。历史上它们都是"直接跑演示循环"，文档与 AGENTS.md 的验证配方仍在用，
     // 所以不当作错误。选项本身是明确的意图，只在把参数当 source 时才提示一次。
     if (cmd.rfind("-", 0) == 0) {
         return run_demo(argc, argv);
     }
     // 裸词（无 '/'、无 "://"、非序号、当前目录下也不存在）几乎一定是拼错的子命令，
-    // 比如 ./main compaer：当 source 用会得到 "Cannot open source: compaer"，
-    // 用户看不出是命令名写错了。旧形式 ./main 0 / ./main photo.jpg / ./main data/*.jpeg
+    // 比如 ./facer compaer：当 source 用会得到 "Cannot open source: compaer"，
+    // 用户看不出是命令名写错了。旧形式 ./facer 0 / ./facer photo.jpg / ./facer data/*.jpeg
     // 都仍然走演示路径。
     const bool looks_like_source =
         !cmd.empty() &&

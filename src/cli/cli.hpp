@@ -13,7 +13,7 @@ int cmd_identify(int argc, char* argv[]);
 int cmd_enroll(int argc, char* argv[]);
 int cmd_serve(int argc, char* argv[]);
 int cmd_mcp(int argc, char* argv[]);
-// 生成 bearer token 并（可选）追加到 token 表：`./main token --name ci`。
+// 生成 bearer token 并（可选）追加到 token 表：`./facer token --name ci`。
 int cmd_token(int argc, char* argv[]);
 
 // compare <img-a> <img-b>：两张图最大人脸的余弦相似度（1.0 = 同一人）。

@@ -10,9 +10,9 @@
 
 #include "opencv2/core.hpp"
 
-// 整个内核在一个命名空间里：`facerec::` 以上是库的边界，
+// 整个内核在一个命名空间里：`facer::` 以上是库的边界，
 // 也是 `api` 往上早就在用的那个名字（见 RFPLAN §6.1）。
-namespace facerec {
+namespace facer {
 
 // YuNet 家族的不同导出把检测结果放在不同的张量布局里，解码方式因此不同。
 // 头类型从模型自己的输出层名推断（见 make_detector_head），不需要用户配置；
@@ -44,6 +44,6 @@ std::unique_ptr<DetectorHead> make_detector_head(const std::vector<cv::String>& 
                                                  const std::vector<cv::String>& fused_names);
 
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif

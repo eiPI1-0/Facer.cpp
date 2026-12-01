@@ -11,7 +11,7 @@
 
 #include "app/evaluation.hpp"   // one_n_far_from_pair_rate：阈值自检的算术在这里，只写一次
 
-namespace facerec {
+namespace facer {
 
 namespace {
 
@@ -300,7 +300,7 @@ ThresholdCheck check_recognize_threshold(const Gallery& gallery, const PipelineC
                       "cross-matches; a gallery-side estimate is good to the order of "
                       "magnitude, not the third digit - on LFW it ran 11 points high vs "
                       "held-out probes). Raise recognize.thresh, or calibrate on your "
-                      "own population with './main evaluate <dataset>'.",
+                      "own population with './facer evaluate <dataset>'.",
                       c.threshold, c.est.gallery, 100.0 * c.est.far_1n,
                       c.est.pair_rate, c.est.pairs);
     } else if (c.est.above == 0) {
@@ -312,7 +312,7 @@ ThresholdCheck check_recognize_threshold(const Gallery& gallery, const PipelineC
                       "recognize.thresh=%.2f against a %zu-person gallery: no cross-person "
                       "pair among %zu exceeded it, so the expected false-accept rate is "
                       "below %.1e (this gallery's one-pair resolution). Enroll more people, "
-                      "or run './main evaluate <dataset>' for a tighter number.",
+                      "or run './facer evaluate <dataset>' for a tighter number.",
                       c.threshold, c.est.gallery, c.est.pairs, floor_far);
     } else {
         std::snprintf(buf, sizeof buf,
@@ -494,4 +494,4 @@ std::string people_to_json(const Pipeline& pipeline) {
     return os.str();
 }
 
-}  // namespace facerec
+}  // namespace facer

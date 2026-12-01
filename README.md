@@ -1,23 +1,23 @@
 <div align="center">
 
-<h1>FaceRecognition</h1>
+<h1>Facer.cpp</h1>
 
 <p><b>Real-time face detection + recognition in C++17, on the CPU you already have.</b><br>
 One dependency (<code>opencv_dnn</code>) · no dlib · no TensorFlow · no ONNX Runtime · no Python at runtime · no GPU.</p>
 
 <p>
-<a href="https://github.com/eiPI1-0/FaceRecognition/actions/workflows/ci.yml"><img src="https://github.com/eiPI1-0/FaceRecognition/actions/workflows/ci.yml/badge.svg" alt="build: ubuntu-24.04, ctest"></a>
+<a href="https://github.com/eiPI1-0/Facer.cpp/actions/workflows/ci.yml"><img src="https://github.com/eiPI1-0/Facer.cpp/actions/workflows/ci.yml/badge.svg" alt="build: ubuntu-24.04, ctest"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache 2.0"></a>
 <img src="https://img.shields.io/badge/C%2B%2B-17-00599C.svg" alt="C++17">
 <img src="https://img.shields.io/badge/OpenCV-4.x%20%C2%B7%20dnn-5C3EE8.svg" alt="OpenCV 4.x dnn">
 <img src="https://img.shields.io/badge/dependencies-1%20%28OpenCV%29-brightgreen.svg" alt="One dependency">
 <img src="https://img.shields.io/badge/ctest-5%20targets%20%C2%B7%200.7%20s-success.svg" alt="5 ctest targets">
-<a href="https://github.com/eiPI1-0/FaceRecognition/stargazers"><img src="https://img.shields.io/github/stars/eiPI1-0/FaceRecognition?style=social" alt="Stars"></a>
+<a href="https://github.com/eiPI1-0/Facer.cpp/stargazers"><img src="https://img.shields.io/github/stars/eiPI1-0/Facer.cpp?style=social" alt="Stars"></a>
 </p>
 
 <img src="docs/assets/demo.jpg" width="820" alt="The demo window: two faces boxed in green with 5-point landmarks and the labels alice and bob">
 
-<p><sub>Real output of <code>./main demo</code> on a still frame: boxes, 5-point landmarks and identity labels,
+<p><sub>Real output of <code>./facer demo</code> on a still frame: boxes, 5-point landmarks and identity labels,
 all drawn by this repository's own code. The gallery was built from two public-domain NASA portraits
 <sup>(<a href="https://commons.wikimedia.org/wiki/File:Official_portrait_of_NASA_astronaut_Jessica_Meir_wearing_a_spacesuit_(jsc2025e078605_alt).jpg">1</a>,
 <a href="https://commons.wikimedia.org/wiki/File:NASA_Administrator_Bill_Nelson_Official_Portrait_(NHQ202105170001).jpg">2</a>)</sup>,
@@ -51,7 +51,7 @@ Measured on LFW (deepfunneled), held-out photos, through the production code pat
 A false accept raises no error, returns no 503 and adds no latency spike. **It looks exactly like
 success.** So this repository treats the operating point as part of the product:
 
-- `./main evaluate <dataset>` measures FAR/FRR at **both** 1:1 and 1:N on photos the gallery never
+- `./facer evaluate <dataset>` measures FAR/FRR at **both** 1:1 and 1:N on photos the gallery never
   saw, and prints `unreachable` instead of a confident number below its own measurement resolution.
 - `serve` and `mcp` estimate what the configured threshold does **to the gallery they just loaded**,
   warn in the startup log when it is too loose, and answer the same numbers at `/readyz` — with
@@ -77,8 +77,8 @@ sudo dnf install opencv-devel     # Fedora
 sudo pacman -S opencv             # Arch
 
 # 2 — build
-git clone https://github.com/eiPI1-0/FaceRecognition
-cd FaceRecognition && mkdir -p build && cd build && cmake .. && make
+git clone https://github.com/eiPI1-0/Facer.cpp
+cd Facer.cpp && mkdir -p build && cd build && cmake .. && make
 
 # 3 — assets (gitignored: weights and photos are not redistributed here)
 cd .. && ./scripts/get_models.sh  # pinned YuNet detector, sha256-verified → build/models/
@@ -86,7 +86,7 @@ mkdir -p build/data/your_name     # one folder per person, any number of photos
 # ... drop a MobileFaceNet .onnx at build/models/mobilefacenet.onnx (contract: docs/models.md)
 
 # 4 — run
-cd build && ./main identify --image data/your_name/*.jpg
+cd build && ./facer identify --image data/your_name/*.jpg
 ```
 
 The detector is fetched for you. The **embedder and your photo set are not** — this repository
@@ -105,23 +105,23 @@ Nine commands, one binary.
 
 | command | what it does |
 |---|---|
-| `./main identify --image <path>` | one image in, JSON on stdout, logs on stderr |
-| `./main enroll --name <person> [--yes] <photo>…` | validate the photos first, then add the person |
-| `./main serve [--port P] [--workers N]` | HTTP service |
-| `./main mcp [--transport stdio\|http]` | MCP tools for LLM clients |
-| `./main token --name <id>` | issue a bearer credential, shown once |
-| `./main compare <img-a> <img-b>` | cosine between two images' faces |
-| `./main verify <img> --name <person>` | exit 1 = "no", 2 = "cannot answer" |
-| `./main evaluate <dataset>` | FAR/FRR at 1:1 and 1:N, on held-out photos |
-| `./main demo <source>` | the interactive window |
+| `./facer identify --image <path>` | one image in, JSON on stdout, logs on stderr |
+| `./facer enroll --name <person> [--yes] <photo>…` | validate the photos first, then add the person |
+| `./facer serve [--port P] [--workers N]` | HTTP service |
+| `./facer mcp [--transport stdio\|http]` | MCP tools for LLM clients |
+| `./facer token --name <id>` | issue a bearer credential, shown once |
+| `./facer compare <img-a> <img-b>` | cosine between two images' faces |
+| `./facer verify <img> --name <person>` | exit 1 = "no", 2 = "cannot answer" |
+| `./facer evaluate <dataset>` | FAR/FRR at 1:1 and 1:N, on held-out photos |
+| `./facer demo <source>` | the interactive window |
 
-`./main 0` still means `./main demo 0`, so old invocations keep working. `--help` on any command
+`./facer 0` still means `./facer demo 0`, so old invocations keep working. `--help` on any command
 prints its full flag list.
 
 ### `identify` — stdout is JSON, nothing else
 
 ```
-$ ./main identify --image data/alice/meir.jpg
+$ ./facer identify --image data/alice/meir.jpg
 {"status":"ok","source":"data/alice/meir.jpg","image_size":[960,1200],"detector_input":[160,120],
  "timing_ms":{"detect":2.10,"embed":11.98,"total":14.08},
  "model":{"detector_model":"models/yunet_120x160.onnx","embedder_model":"models/mobilefacenet.onnx",
@@ -139,7 +139,7 @@ authentication decision, so "no" exits non-zero. Contracts: [docs/interfaces.md]
 ### `serve` — HTTP, and overload that says so
 
 ```sh
-./main serve --port 8080 --workers 8
+./facer serve --port 8080 --workers 8
 curl -X POST --data-binary @photo.jpg -H 'Content-Type: image/jpeg' localhost:8080/v1/identify
 ```
 
@@ -175,8 +175,8 @@ The tool description the model actually reads defines `"matched": null` as *unkn
 ### `enroll` — local only, validated before it writes
 
 ```sh
-./main enroll --name alice --dry-run a.jpg b.jpg   # validate, write nothing (the default)
-./main enroll --name alice --yes a.jpg b.jpg       # copy the usable photos into data/alice/
+./facer enroll --name alice --dry-run a.jpg b.jpg   # validate, write nothing (the default)
+./facer enroll --name alice --yes a.jpg b.jpg       # copy the usable photos into data/alice/
 ```
 
 Only photos containing a usable face are copied, an existing file is never clobbered, and
@@ -263,10 +263,10 @@ commands in this file and in `docs/`.
 ```sh
 cd build && ctest --output-on-failure        # gates, tracker, admission, evaluation, layers
 
-./main serve --port 8080 --workers 4 &       # both from build/
+./facer serve --port 8080 --workers 4 &       # both from build/
 python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive load: qps, p50/p90/p99
 
-./main evaluate /path/to/dataset --gallery-photos 2 --probe-photos 2 --workers 8
+./facer evaluate /path/to/dataset --gallery-photos 2 --probe-photos 2 --workers 8
 ```
 
 The 1:1 vs 1:N arithmetic, both LFW runs, and why a 1:1 number (EER, or any augmentation harness)
@@ -282,12 +282,12 @@ Each row is a property, and the thing that keeps it true.
 | property | enforced by |
 |---|---|
 | A `matched` answer is a statement about **your** gallery, not a bare cosine: the threshold's effect on *the gallery that was loaded* is computed at startup, warned about in the log, and answered at `/readyz` | `check_recognize_threshold` + **one** shared encoder (`recognize_audit_fields`, `src/app/api.cpp`) feeding the startup audit line and `/readyz`, where an unmeasurable tail is `null` with the certifiable floor beside it |
-| Accuracy claims come from photos the gallery never saw | `./main evaluate <dataset>`; the report's own figures are asserted in `tests/evaluation.cpp` |
+| Accuracy claims come from photos the gallery never saw | `./facer evaluate <dataset>`; the report's own figures are asserted in `tests/evaluation.cpp` |
 | A `nan` score or a phantom box cannot reach a client, even though the pinned detector computes 6 of its 1076 anchors unreliably | two load-bearing gates in `PriorBox::decode`; mutation-tested in `tests/decode_gates.cpp` |
 | Overload returns `503 + Retry-After` inside **one** end-to-end budget and never queues without bound; probes are never shed | one admission budget at both waiting points (`src/serve/admission.hpp`, `timed_queue.hpp`); accounting asserted in `tests/admission.cpp` |
 | A face the detector did not see this frame cannot acquire a label | `TrackView::measured` contract; labels cached per track id and overwritten — including "no match" — on every measured frame |
 | A prompt-injectable caller cannot enroll a biometric template | MCP exposes four read-only tools; `tools/call enroll_person` → `-32602` |
-| Credentials on disk are useless to whoever reads them | tokens stored only as SHA-256, compared in constant time, issued from a 32-byte CSPRNG; non-loopback bind with an empty token table refuses to start (`./main token`) |
+| Credentials on disk are useless to whoever reads them | tokens stored only as SHA-256, compared in constant time, issued from a 32-byte CSPRNG; non-loopback bind with an empty token table refuses to start (`./facer token`) |
 | The audit trail never contains biometrics | request lines carry `method`/`path`/`status`/`ms`/`caller`/`bytes` — never image bytes, embeddings or names; a `401` is audited even under `--quiet` |
 | Every tunable is declared exactly once | the `knobs()` table generates the file parser, `--set`, range validation, `--dump-config` and `config.example.yml`; unknown key = warning + nearest-name suggestion in a file, hard stop from `--set` |
 | The architecture cannot quietly rot back into a tangle | the `layers` ctest target fails the build on an upward include, an unqualified project include, or a `.cpp` missing from `CMakeLists.txt` |
@@ -296,7 +296,7 @@ Each row is a property, and the thing that keeps it true.
 
 ## Configuration, in one screen
 
-Precedence is **built-in defaults < `--config` file < command line**, and `./main --dump-config`
+Precedence is **built-in defaults < `--config` file < command line**, and `./facer --dump-config`
 prints the whole table with defaults and comments.
 
 | key | default | why you would touch it |
@@ -335,7 +335,7 @@ range. [docs/configuration.md](docs/configuration.md).
 - **No accuracy claim beyond what is measured here.** The example gallery behind the screenshot and the
   doc examples holds two identities, one photo each (the public-domain NASA portraits, enrolled as
   `alice` and `bob`) — a regression signal, not a benchmark. There is no labeled face dataset in the
-  repo; every accuracy number comes from LFW through `./main evaluate`, run by hand.
+  repo; every accuracy number comes from LFW through `./facer evaluate`, run by hand.
 - **CI covers the weight-free half only.** `.github/workflows/ci.yml` builds against a distro OpenCV on
   ubuntu-24.04 and runs the five `ctest` targets plus the config-dump and CLI guards — no weights, no
   photos, no network, so it proves nothing about accuracy or latency. Those numbers stay hand-run
@@ -369,8 +369,8 @@ the same standard: every claim names the measurement behind it.
 | | |
 |---|---|
 | `deploy/Dockerfile` | multi-stage: the build stage carries `opencv-devel`, the runtime stage carries one `libopencv` plus the binary; non-root, assets and index on volumes |
-| `deploy/systemd/facerec@.service` | `systemctl start facerec@{1..4}` — four processes, one port, `--reuseport` lets the kernel distribute connections |
-| `deploy/nginx/facerec.conf` | TLS termination; `/metrics` restricted to private ranges |
+| `deploy/systemd/facer@.service` | `systemctl start facer@{1..4}` — four processes, one port, `--reuseport` lets the kernel distribute connections |
+| `deploy/nginx/facer.conf` | TLS termination; `/metrics` restricted to private ranges |
 
 **Scale out, not up**: one process already uses every core (one pipeline per worker), so the axis that
 matters is processes — a one-flag change, no coordinator, no shared memory. Verified: two processes
@@ -388,12 +388,12 @@ src/common → src/core → src/app → src/serve → src/cli        (src/main.c
 (`#include "core/engine.hpp"`) and may only point downward. Each layer is a CMake target, so the
 build graph *is* the architecture; `scripts/check_layers.py` (ctest target `layers`) fails the build
 on an upward include, an unqualified project include, or a `src/**/*.cpp` that is missing from
-`CMakeLists.txt`. Layers 0–3 share one `facerec` namespace; only `src/cli/` and the entry point sit
+`CMakeLists.txt`. Layers 0–3 share one `facer` namespace; only `src/cli/` and the entry point sit
 outside it.
 
 ```sh
 cd build && ctest --output-on-failure     # 5 targets, 0.7 s, no weights required
-./main --help                             # every command, and '--dump-config' for every knob
+./facer --help                             # every command, and '--dump-config' for every knob
 ```
 
 Contributions are welcome — especially *measurements* that contradict one of the numbers above, and

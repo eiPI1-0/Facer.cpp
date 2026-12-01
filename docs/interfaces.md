@@ -10,9 +10,9 @@ Related: [serving.md](serving.md) for the HTTP surface, [configuration.md](confi
 ### identify — stateless, script- and LLM-friendly
 
 ```sh
-./main identify --image photo.jpg
-./main identify --image photo.jpg --top-k 3 --include landmarks,crops
-./main identify --image photo.jpg --detector-input 640x480 --set recognize.thresh=0.35
+./facer identify --image photo.jpg
+./facer identify --image photo.jpg --top-k 3 --include landmarks,crops
+./facer identify --image photo.jpg --detector-input 640x480 --set recognize.thresh=0.35
 ```
 
 stdout is **only** JSON; logs go to stderr. Exit status is 0 whenever the request was
@@ -29,7 +29,7 @@ itself was wrong (bad path, unreadable image, invalid config).
            "top_k":[{"person_id":"alice","score":1.0000}]}]}
 ```
 
-That run is `./main identify --image data/alice/meir.jpg --top-k 2` in a directory whose `data/` holds
+That run is `./facer identify --image data/alice/meir.jpg --top-k 2` in a directory whose `data/` holds
 **exactly** those two people — the same public-domain NASA portraits the README screenshot enrolls, one
 photo each (a scratch directory with `data/alice`, `data/bob` and a `models/` symlink works; extra
 gallery entries change `gallery_size` and the ranking). The self-match is therefore exactly 1.0000 and
@@ -43,8 +43,8 @@ space — the letterbox mapping is inverted for you.
 ### compare / verify — the same check without a server
 
 ```sh
-./main compare data/alice/meir.jpg data/bob/nelson.jpg   # {"cosine":-0.028715,...}
-./main verify  data/alice/meir.jpg --name alice           # {"verified":true,...}, exit 0
+./facer compare data/alice/meir.jpg data/bob/nelson.jpg   # {"cosine":-0.028715,...}
+./facer verify  data/alice/meir.jpg --name alice           # {"verified":true,...}, exit 0
 ```
 
 Both use the same `Pipeline::embed_image` + cosine as MCP `compare_faces` and HTTP
@@ -81,13 +81,13 @@ authentication-style decision, and a check that always exits 0 turns every scrip
 forgets to parse the JSON into a silent pass.
 
 ```sh
-if ./main verify suspect.jpg --name alice > /dev/null; then echo present; else echo absent; fi
+if ./facer verify suspect.jpg --name alice > /dev/null; then echo present; else echo absent; fi
 ```
 
 ### demo — the interactive window
 
 ```sh
-./main demo <source> [cpu|cuda|openvino] [batch|nobatch]
+./facer demo <source> [cpu|cuda|openvino] [batch|nobatch]
              [--config <path>] [--set key=value] [--dump-config]
 ```
 
@@ -97,16 +97,16 @@ is processed as its single frame; for non-camera sources the window stays open o
 frame until you press `Esc`, instead of exiting immediately.
 
 ```sh
-./main 0                          # camera 0, CPU backend (legacy form of `demo`)
-./main demo 1 cuda                # CUDA backend (needs OpenCV built with CUDA)
-./main demo 0 openvino            # Inference Engine backend
-./main demo 0 nobatch             # force per-face forward passes
-./main photo.jpg                  # single image
-./main clip.mp4                   # video file
-./main "rtsp://host/stream"       # stream
-./main 0 --config config.yml      # load a config file (see Configuration)
-./main 0 --set recognize.thresh=0.35 --set tracker.detect_every=3
-./main --dump-config              # print the effective config and exit
+./facer 0                          # camera 0, CPU backend (legacy form of `demo`)
+./facer demo 1 cuda                # CUDA backend (needs OpenCV built with CUDA)
+./facer demo 0 openvino            # Inference Engine backend
+./facer demo 0 nobatch             # force per-face forward passes
+./facer photo.jpg                  # single image
+./facer clip.mp4                   # video file
+./facer "rtsp://host/stream"       # stream
+./facer 0 --config config.yml      # load a config file (see Configuration)
+./facer 0 --set recognize.thresh=0.35 --set tracker.detect_every=3
+./facer --dump-config              # print the effective config and exit
 ```
 
 A display is required (`cv::imshow`); on a headless machine use `xvfb-run` or an `Xvfb`
@@ -117,7 +117,7 @@ elsewhere (see [Configuration](configuration.md#configuration)).
 Headless sanity check (no camera attached):
 
 ```sh
-./main 1
+./facer 1
 # Loaded 2 person(s) from ./data/
 # ...
 # Cannot open source: 1        (exit status != 0)

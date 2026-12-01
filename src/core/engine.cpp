@@ -12,9 +12,9 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
-// 整个内核在一个命名空间里：`facerec::` 以上是库的边界，
+// 整个内核在一个命名空间里：`facer::` 以上是库的边界，
 // 也是 `api` 往上早就在用的那个名字（见 RFPLAN §6.1）。
-namespace facerec {
+namespace facer {
 
 // ---------------------------------------------------------------------------
 // Detector
@@ -427,5 +427,5 @@ bool CosSimilarity::feature_fusion(std::vector<cv::Mat>& features, cv::Mat& feat
     return true;
 }
 
-}  // namespace facerec
+}  // namespace facer
 

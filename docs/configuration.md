@@ -16,10 +16,10 @@ there is one list, generated from that table, so it cannot drift out of sync.
 Precedence: **built-in defaults < `--config` file < command line** (a later flag wins).
 
 ```sh
-./main --dump-config > config.example.yml    # the shipped example is generated, never hand-written
-./main 0 --config config.example.yml
-./main 0 --set recognize.thresh=0.35 --set tracker.detect_every=3
-./main 0 cuda batch                          # shorthand for --set dnn.backend=cuda --set dnn.batch_mode=1
+./facer --dump-config > config.example.yml    # the shipped example is generated, never hand-written
+./facer 0 --config config.example.yml
+./facer 0 --set recognize.thresh=0.35 --set tracker.detect_every=3
+./facer 0 cuda batch                          # shorthand for --set dnn.backend=cuda --set dnn.batch_mode=1
 ```
 
 The file format is flat `key: value` lines with `#` comments — no YAML parser, no nesting:
@@ -31,7 +31,7 @@ detector.conf_thresh: 0.60
 tracker.detect_every: 1
 ```
 
-Run `./main --dump-config` for the complete list of keys, their defaults and what each one
+Run `./facer --dump-config` for the complete list of keys, their defaults and what each one
 does; it is generated from the table, so it is always current and self-documenting.
 
 How bad input is handled, deliberately:
@@ -53,7 +53,7 @@ paths.root: .            # relative to this file's directory
 paths.data_dir: ./data/
 ```
 
-With that line `./build/main 0 --config build/config.yml` works from the repo root, and
+With that line `./build/facer 0 --config build/config.yml` works from the repo root, and
 `--set paths.root=<dir>` does the same from the command line (relative to your shell's cwd).
 Absolute values are used as given.
 
@@ -66,8 +66,8 @@ detected, aligned and embedded; the per-person feature is the mean of the
 Add people from the command line — validation happens before anything is written:
 
 ```sh
-./main enroll --name alice --dry-run a.jpg b.jpg   # validate, write nothing (default)
-./main enroll --name alice --yes a.jpg b.jpg        # copy into data/alice/
+./facer enroll --name alice --dry-run a.jpg b.jpg   # validate, write nothing (default)
+./facer enroll --name alice --yes a.jpg b.jpg        # copy into data/alice/
 ```
 
 `--yes` copies only the photos that contain a usable face, never clobbers an existing file

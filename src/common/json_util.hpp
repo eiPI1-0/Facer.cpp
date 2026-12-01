@@ -11,7 +11,7 @@
 // 从不抛异常 —— 调用方据此回 400，而不是崩在半途。
 //
 // 需要读嵌套字段时先用 object() 把子对象切成字符串，再在子串上取值。
-namespace facerec::json {
+namespace facer::json {
 
 // "key":"value"（带 \" \\ \n \t \r \/ 反转义）
 std::string string(const std::string& body, const std::string& key,
@@ -31,6 +31,6 @@ std::vector<std::string> string_array(const std::string& body, const std::string
 // 找不到或括号不配平时返回空串。
 std::string object(const std::string& body, const std::string& key);
 
-}  // namespace facerec::json
+}  // namespace facer::json
 
 #endif  // FACERECOGNITION_JSON_UTIL_HPP

@@ -25,8 +25,8 @@
 #include "app/api.hpp"
 #include "app/evaluation.hpp"
 
-// .cpp 里用 using-directive（头文件里绝不）：内核在 `facerec::`，见 RFPLAN §6.1。
-using namespace facerec;
+// .cpp 里用 using-directive（头文件里绝不）：内核在 `facer::`，见 RFPLAN §6.1。
+using namespace facer;
 
 namespace {
 
@@ -46,7 +46,7 @@ std::vector<float> dir(double deg) {
 }
 
 void check_score_dist() {
-    facerec::ScoreDist d;
+    facer::ScoreDist d;
     check(d.count() == 0 && d.tail(0.0) == 0.0, "empty dist: tail()=0 (not a division by zero)");
     check(d.quantile(0.0) > 1.0, "empty dist: quantile()=+2 (unreachable threshold)");
 
@@ -69,30 +69,30 @@ void check_score_dist() {
     check(near(d.tail(q50), 0.5, 0.001 + 1.0 / 7.0 * 0 + 1e-9) || d.tail(q50) <= 0.5,
           "tail(quantile(q)) <= q by construction");
 
-    facerec::ScoreDist big;
+    facer::ScoreDist big;
     for (int i = 0; i < 1000; ++i) big.add(static_cast<float>(i) / 1000.0f);   // 0 .. 0.999
     check(big.quantile(0.0) >= 0.999 && big.quantile(0.0) <= 1.0005,
           "quantile(0) sits just above the largest sample");
 
-    facerec::ScoreDist capped;
+    facer::ScoreDist capped;
     capped.add(1.0f);   // 分数域上端本身有样本：FAR=0 在此不可达
     check(capped.quantile(0.0) > 1.0, "quantile(0) with a sample at the domain edge = unreachable");
 }
 
 // 1:N 的联合事件：本人分数够、但别人更高 —— 1:1 表里"正确接受"，1:N 表里必须记失败。
 void check_one_n_is_joint() {
-    facerec::EvalPerson a, b;
+    facer::EvalPerson a, b;
     a.name = "A"; a.gallery = {dir(0.0)};   a.probe = {dir(-10.0)};
     b.name = "B"; b.gallery = {dir(-10.0)}; b.probe = {dir(-10.0)};
 
-    const auto rep = facerec::evaluate_dataset({a, b}, {0.98, 0.99});
+    const auto rep = facer::evaluate_dataset({a, b}, {0.98, 0.99});
     check(rep.persons == 2 && rep.gallery_photos == 2 && rep.probe_photos == 2,
           "2 identities x 1 gallery + 1 probe");
     check(rep.genuine11.count() == 2 && rep.impostor11.count() == 2,
           "1:1 pair counts: 2 genuine, 2 impostor");
     check(rep.one_n.size() == 2, "1:N records = one per probe");
 
-    const facerec::EvalRow* r98 = nullptr;
+    const facer::EvalRow* r98 = nullptr;
     for (const auto& r : rep.rows) if (near(r.thresh, 0.98)) r98 = &r;
     check(r98 != nullptr, "requested threshold present in the table");
     if (!r98) return;
@@ -102,7 +102,7 @@ void check_one_n_is_joint() {
     check(near(r98->frr_1n, 0.5), "1:N FRR at 0.98 = 1/2 (out-ranked, not below-threshold)");
     check(near(r98->far_1n, 1.0), "1:N FAR at 0.98 = 1 (both probes find an impostor above)");
 
-    const facerec::EvalRow* r99 = nullptr;
+    const facer::EvalRow* r99 = nullptr;
     for (const auto& r : rep.rows) if (near(r.thresh, 0.99)) r99 = &r;
     if (r99) check(near(r99->far_1n, 0.5), "1:N FAR tightens when the threshold rises (1 -> 1/2)");
 }
@@ -110,11 +110,11 @@ void check_one_n_is_joint() {
 // 融合规则：两张 ±3° 的照片，融合后应在 0° —— 1:N 的本人分因此是 1.0，
 // 而 1:1 的两张各自只有 cos3。两个均值不同就是这个区分。
 void check_fusion_rule() {
-    facerec::EvalPerson a, b;
+    facer::EvalPerson a, b;
     a.name = "A"; a.gallery = {dir(-3.0), dir(3.0)}; a.probe = {dir(0.0)};
     b.name = "B"; b.gallery = {dir(90.0)};           b.probe = {dir(90.0)};
 
-    const auto rep = facerec::evaluate_dataset({a, b}, {});
+    const auto rep = facer::evaluate_dataset({a, b}, {});
     const double c3 = std::cos(3.0 * 3.14159265358979312 / 180.0);
     const double c0 = 1.0;                       // B: probe 90 deg vs own gallery 90 deg
     check(near(rep.genuine1n.mean(), 1.0, 1e-5),
@@ -141,15 +141,15 @@ void check_independence_model() {
         for (auto& x : v) x /= static_cast<float>(n);
         return v;
     };
-    std::vector<facerec::EvalPerson> people;
+    std::vector<facer::EvalPerson> people;
     for (int i = 0; i < 60; ++i) {
-        facerec::EvalPerson p;
+        facer::EvalPerson p;
         p.name = "p" + std::to_string(i);
         for (int k = 0; k < 2; ++k) p.gallery.push_back(rand_unit(8));
         for (int k = 0; k < 2; ++k) p.probe.push_back(rand_unit(8));
         people.push_back(std::move(p));
     }
-    const auto rep = facerec::evaluate_dataset(people, {});
+    const auto rep = facer::evaluate_dataset(people, {});
     // 120 个探针 × 别人家的 118 张注册照 = 14160 对；自己家的 2 张是 genuine。
     check(rep.persons == 60 && rep.impostor11.count() == 120 * 118,
           "60 identities: impostor pair count exact");
@@ -182,13 +182,13 @@ void check_independence_model() {
 // "这个阈值在你的库里会错接受多少"说得比实际乐观。
 void check_pair_rate_to_one_n() {
     // 无碰撞：每个配对都没超阈 → 1:N 也是 0（不是"未知"）。
-    check(facerec::one_n_far_from_pair_rate(0.0, 1000) == 0.0,
+    check(facer::one_n_far_from_pair_rate(0.0, 1000) == 0.0,
           "pair rate 0 -> 1:N rate 0 (exact)");
     // n 是**对比次数**。n=0 就是没有对手；n=1 就是单对本身。
-    check(facerec::one_n_far_from_pair_rate(0.5, 0) == 0.0, "no comparisons -> FAR 0");
-    check(near(facerec::one_n_far_from_pair_rate(0.0126, 1), 0.0126),
+    check(facer::one_n_far_from_pair_rate(0.5, 0) == 0.0, "no comparisons -> FAR 0");
+    check(near(facer::one_n_far_from_pair_rate(0.0126, 1), 0.0126),
           "one comparison -> the pair rate itself");
-    check(near(facerec::one_n_far_from_pair_rate(0.0126, 2), 1.0 - 0.9874 * 0.9874, 1e-9),
+    check(near(facer::one_n_far_from_pair_rate(0.0126, 2), 1.0 - 0.9874 * 0.9874, 1e-9),
           "two comparisons -> the binomial union, not 2p");
     // 两个常见调用点：未注册脸对 G 人的库用 n=G；已注册探针（evaluate 的 far_1n 实测列）
     // 用 n=G-1。LFW 实测行：p=1.2639e-2、610 人库、实测 far_1n=0.99672。
@@ -196,12 +196,12 @@ void check_pair_rate_to_one_n() {
     // 两者都说"这个阈值下几乎必错"，但不相等：同一个注册记录会出现在很多个冒充对里，
     // 所以那些"对"并不独立。这是已知偏差，不是 bug：它只在 p 很小时才紧（t=0.45：
     // 模型 0.0114 vs 实测 0.0131）。
-    check(near(facerec::one_n_far_from_pair_rate(0.012638967, 609), 0.9996, 1e-4),
+    check(near(facer::one_n_far_from_pair_rate(0.012638967, 609), 0.9996, 1e-4),
           "LFW t=0.20 model gives 0.9996 (measured 0.9967: same conclusion, not identical)");
-    check(near(facerec::one_n_far_from_pair_rate(1.8843037e-05, 609), 0.011410, 1e-5),
+    check(near(facer::one_n_far_from_pair_rate(1.8843037e-05, 609), 0.011410, 1e-5),
           "LFW t=0.45 model gives 0.0114 (measured 0.0131 - the idealization is 13% low)");
-    check(facerec::one_n_far_from_pair_rate(0.012638967, 610)
-              > facerec::one_n_far_from_pair_rate(0.012638967, 609),
+    check(facer::one_n_far_from_pair_rate(0.012638967, 610)
+              > facer::one_n_far_from_pair_rate(0.012638967, 609),
           "an unenrolled face has one more opponent than an enrolled probe (n=G vs G-1)");
     // 小 p 大 N：递推与独立 Monte-Carlo 抽样一致。
     std::mt19937 rng(4242);
@@ -214,18 +214,18 @@ void check_pair_rate_to_one_n() {
         if (any) ++above;
     }
     const double mc = static_cast<double>(above) / trials;
-    const double model = facerec::one_n_far_from_pair_rate(0.002, n);
+    const double model = facer::one_n_far_from_pair_rate(0.002, n);
     check(std::fabs(mc - model) < 0.004,
           "binomial model matches 1e5 independent draws (MC " + std::to_string(mc) +
           " vs model " + std::to_string(model) + ")");
     // 反向函数是正向的逆：拿 p 算 FAR，再从 FAR 算回 p。
-    const double p = 0.0017, far = facerec::one_n_far_from_pair_rate(p, 800);
-    check(near(facerec::pair_rate_for_one_n_far(far, 800), p, 1e-9), "inverse round-trips");
+    const double p = 0.0017, far = facer::one_n_far_from_pair_rate(p, 800);
+    check(near(facer::pair_rate_for_one_n_far(far, 800), p, 1e-9), "inverse round-trips");
     // FAR 目标 0 不是"阈值拉到无穷"，是无解：返回 -1 而不是 0，否则调用方会把
     // "p=0"当成一个可实现的尾概率去查分位数。
-    check(facerec::pair_rate_for_one_n_far(0.0, 800) < 0.0, "target FAR 0 -> no solution (-1)");
-    check(facerec::pair_rate_for_one_n_far(1.0, 800) < 0.0, "target FAR 1 -> no solution (-1)");
-    check(facerec::one_n_far_from_pair_rate(1.0, 5) == 1.0, "pair rate 1 -> 1:N rate 1");
+    check(facer::pair_rate_for_one_n_far(0.0, 800) < 0.0, "target FAR 0 -> no solution (-1)");
+    check(facer::pair_rate_for_one_n_far(1.0, 800) < 0.0, "target FAR 1 -> no solution (-1)");
+    check(facer::one_n_far_from_pair_rate(1.0, 5) == 1.0, "pair rate 1 -> 1:N rate 1");
 }
 
 // /readyz 与两个 startup 审计行共用的那组字段。为什么值得锁：库里没有一个跨人配对超过

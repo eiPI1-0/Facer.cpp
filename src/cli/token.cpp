@@ -8,8 +8,8 @@
 #include <string>
 #include <vector>
 
-// .cpp 里用 using-directive（头文件里绝不）：内核在 `facerec::`，见 RFPLAN §6.1。
-using namespace facerec;
+// .cpp 里用 using-directive（头文件里绝不）：内核在 `facer::`，见 RFPLAN §6.1。
+using namespace facer;
 
 using namespace cli;   // 实现文件内引入，不污染任何头文件
 
@@ -43,7 +43,7 @@ int cmd_token(int argc, char* argv[]) {
     }
 
     if (show_help) {
-        std::cout << "Usage: facerec token --name <caller-id> [--tokens-file <path>]\n"
+        std::cout << "Usage: facer token --name <caller-id> [--tokens-file <path>]\n"
                   << "  Generates a random bearer token and prints it once. With --tokens-file\n"
                   << "  (or auth.tokens_file from the config) the `name:sha256:<hex>` line is\n"
                   << "  appended to that file with mode 0600; the token itself is never stored.\n";
@@ -62,8 +62,8 @@ int cmd_token(int argc, char* argv[]) {
     if (!load_pipeline_config(cfg_args, cfg)) return -1;
     if (!explicit_file) tokens_file = cfg.auth_tokens_file;
 
-    const std::string token = facerec::generate_token();
-    const std::string line = facerec::token_file_line(name, token);
+    const std::string token = facer::generate_token();
+    const std::string line = facer::token_file_line(name, token);
 
     if (tokens_file.empty()) {
         std::cout << "token: " << token << '\n'
@@ -106,7 +106,7 @@ int cmd_token(int argc, char* argv[]) {
     }
     // 重新载入一次：确认这一行真的能被解析（打错的名字/重复名在这里就暴露，而不是等 401）。
     {
-        facerec::TokenTable check;
+        facer::TokenTable check;
         std::string err;
         if (!check.load(tokens_file, err)) {
             std::cerr << "token: wrote the line but the table no longer parses: " << err

@@ -10,14 +10,14 @@
 #include <string>
 #include <vector>
 
-// .cpp 里用 using-directive（头文件里绝不）：内核在 `facerec::`，见 RFPLAN §6.1。
-using namespace facerec;
+// .cpp 里用 using-directive（头文件里绝不）：内核在 `facer::`，见 RFPLAN §6.1。
+using namespace facer;
 
 using namespace cli;   // 实现文件内引入，不污染任何头文件
 
 int cmd_mcp(int argc, char* argv[]) {
     ConfigArgs cfg_args;
-    facerec::McpOptions opt;
+    facer::McpOptions opt;
     bool show_help = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -29,8 +29,8 @@ int cmd_mcp(int argc, char* argv[]) {
         };
         if (arg == "--transport" || arg.rfind("--transport=", 0) == 0) {
             const std::string v = value_of("--transport");
-            if (v == "stdio") opt.transport = facerec::McpTransport::Stdio;
-            else if (v == "http") opt.transport = facerec::McpTransport::Http;
+            if (v == "stdio") opt.transport = facer::McpTransport::Stdio;
+            else if (v == "http") opt.transport = facer::McpTransport::Http;
             else {
                 std::cerr << "--transport expects stdio|http, got '" << v << "'" << std::endl;
                 return -1;
@@ -69,7 +69,7 @@ int cmd_mcp(int argc, char* argv[]) {
     }
 
     if (show_help) {
-        std::cout << "Usage: facerec mcp [--transport stdio|http] [--host H] [--port P]\n"
+        std::cout << "Usage: facer mcp [--transport stdio|http] [--host H] [--port P]\n"
                   << "                   [--workers N] [--max-request-mb 32] [--quiet]\n"
                   << "                   [--queue-timeout-ms 5000] [--http-threads N]\n"
                   << "                   [--queue-max-pending 0]\n"
@@ -86,7 +86,7 @@ int cmd_mcp(int argc, char* argv[]) {
     if (!check_assets(cfg)) return -1;
 
     try {
-        return facerec::run_mcp(cfg, opt);
+        return facer::run_mcp(cfg, opt);
     } catch (const cv::Exception& e) {
         std::cerr << "Fatal: " << e.what() << std::endl;
         return -1;

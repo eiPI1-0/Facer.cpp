@@ -12,7 +12,7 @@
 #include "app/config.hpp"
 #include "core/engine.hpp"
 
-namespace facerec {
+namespace facer {
 
 // person_id / provenance 的归一（空白 -> '_'）：索引是行式格式，空白是注入；
 // 建库、写索引、比较目录名都必须用同一个规则，否则同一个人会有两个名字。
@@ -84,7 +84,7 @@ public:
     // 实测 84.0%（偏高 11 个点）。偏差方向不可推：注册照更干净会把 p 拉低，但同一个注册
     // 记录会出现在很多个对里、而且它不像融合后的条目那样平均掉噪声，又会把 p 拉高。
     // 所以结论只在数量级上成立：它能区分"0.2 在这个库里几乎必错"与"0.45 不会"，
-    // 不能用来对外声称 FAR。要量真实的，用 `./main evaluate` 在自有数据上跑。
+    // 不能用来对外声称 FAR。要量真实的，用 `./facer evaluate` 在自有数据上跑。
     struct SelfEstimate {
         size_t gallery = 0;      // 库内人数
         size_t sampled = 0;      // 参与配对的人数（等距采样，上限 cap）
@@ -102,6 +102,6 @@ private:
     std::vector<GalleryEntry> entries_;
 };
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_GALLERY_HPP

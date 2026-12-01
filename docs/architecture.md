@@ -26,16 +26,16 @@ common  →  core  →  app  →  serve  →  cli          (src/main.cpp sits on
 | 4 | `src/cli/` | the subcommand shells — one file per command (`identify`, `enroll`, `serve`, `mcp`, `token`, `compare`, `verify`, `evaluate`, plus `demo`), with the plumbing shared by them in `args.{hpp,cpp}` |
 | 5 | `src/main.cpp` | argv → subcommand dispatch, usage text, exit codes (the demo capture loop lives in `src/cli/demo.cpp`) |
 
-Everything in layers 0–3 is in `namespace facerec`; only `src/cli/` and the entry point are
-outside it, and they reach the library through `using namespace facerec;` in a **`.cpp`** —
-headers spell the qualified name (`facerec::PipelineConfig`) because a using-directive in a
+Everything in layers 0–3 is in `namespace facer`; only `src/cli/` and the entry point are
+outside it, and they reach the library through `using namespace facer;` in a **`.cpp`** —
+headers spell the qualified name (`facer::PipelineConfig`) because a using-directive in a
 header would export the whole namespace to every includer.
 
 | Path | Role |
 |---|---|
 | `tests/` | `ctest` targets — `decode_gates`, `tracker_scenarios`, `admission`, `evaluation` — plus the `augmentation_ab` harness (needs `models/` and `data/`, so it is not in `ctest`); the fifth target, `layers`, is the script below |
 | `scripts/check_layers.py` | the `layers` test: include direction above, and every `.cpp` under `src/` listed in `CMakeLists.txt` |
-| `third_party/httplib.h` | vendored cpp-httplib v0.15.3 (header-only, pthread only), reached through the `facerec_httplib` INTERFACE target so its two compile-time limits cannot drift per target |
+| `third_party/httplib.h` | vendored cpp-httplib v0.15.3 (header-only, pthread only), reached through the `facer_httplib` INTERFACE target so its two compile-time limits cannot drift per target |
 
 ### Contributor notes (the traps in this codebase)
 
@@ -109,14 +109,14 @@ header would export the whole namespace to every includer.
 `make && ctest` is the cheap gate (no weights, under a second), and CI runs exactly that gate on every
 push and PR: `.github/workflows/ci.yml` installs the distro `libopencv-dev` on ubuntu-24.04, configures
 Release, builds, runs `ctest`, then guards two things a reviewer would otherwise eyeball —
-`./main --dump-config` byte-equals `config.example.yml` (a knob renamed without regenerating the example
-fails the job), and `./main compaer` is rejected as an unknown subcommand instead of opened as a video
+`./facer --dump-config` byte-equals `config.example.yml` (a knob renamed without regenerating the example
+fails the job), and `./facer compaer` is rejected as an unknown subcommand instead of opened as a video
 source. CI **never fetches weights or photos**, so it proves nothing about accuracy or latency; those
 numbers are claims about a specific model on a specific machine, and the recipes below are how they are
 checked — by hand, with the commands written out so a reviewer can repeat them.
 
 Beyond the gate, verification is:
-`./main 1` (expect `Loaded N person(s)` followed by `Cannot open source: 1` and a non-zero
+`./facer 1` (expect `Loaded N person(s)` followed by `Cannot open source: 1` and a non-zero
 exit), then a throwaway program in `build/` linked against
 `../src/core/{engine,priorbox,detector_head,utils}.cpp` that registers from `./data/` and
 re-recognizes each registration photo (expect that photo's own person as top match); an

@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace facerec {
+namespace facer {
 
 PipelinePool::PipelinePool(const PipelineConfig& cfg, int size) {
     if (size < 1) size = 1;
@@ -49,4 +49,4 @@ void PipelinePool::release(Pipeline* p) {
     cv_.notify_one();
 }
 
-}  // namespace facerec
+}  // namespace facer

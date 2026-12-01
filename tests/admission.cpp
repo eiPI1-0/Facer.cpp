@@ -17,8 +17,8 @@
 #include "serve/admission.hpp"
 #include "common/metrics.hpp"
 
-// .cpp 里用 using-directive（头文件里绝不）：内核在 `facerec::`，见 RFPLAN §6.1。
-using namespace facerec;
+// .cpp 里用 using-directive（头文件里绝不）：内核在 `facer::`，见 RFPLAN §6.1。
+using namespace facer;
 
 namespace {
 
@@ -30,22 +30,22 @@ void check(bool ok, const std::string& what) {
 }
 
 void check_pool_budget() {
-    using facerec::admission::pool_budget_ms;
+    using facer::admission::pool_budget_ms;
     check(pool_budget_ms(300, 48) == 252, "deadline 300, queued 48 -> pool budget 252");
     check(pool_budget_ms(100, 100) == 0, "deadline 100, queued 100 -> pool budget 0");
     // 负预算会传给 cv::wait_until（now()+负值 = 立即超时），语义上是巧合而不是设计。
     check(pool_budget_ms(100, 250) == 0, "queued past deadline -> floored at 0, never negative");
     // 0 的含义与 --queue-timeout-ms 的历史一致：**零容忍**，不是"关闭"。
     check(pool_budget_ms(0, 0) == 0, "deadline 0 means zero tolerance, not 'off'");
-    check(pool_budget_ms(-1, 99999) == facerec::admission::kUnlimitedWaitMs,
+    check(pool_budget_ms(-1, 99999) == facer::admission::kUnlimitedWaitMs,
           "deadline -1 = 'off' explicitly, regardless of queued time");
     // 24h 而不是 chrono::max()：now()+max() 会溢出 steady_clock。
-    check(facerec::admission::kUnlimitedWaitMs < (1LL << 40),
+    check(facer::admission::kUnlimitedWaitMs < (1LL << 40),
           "unlimited sentinel is far in the future but cannot overflow now()+d");
 }
 
 void check_wait_accounting() {
-    using namespace facerec::admission;
+    using namespace facer::admission;
     // 连接被 worker 取走时排了 120ms -> 该连接的第一条请求拿到 120。
     note_pickup_wait(120.0);
     begin_request();
@@ -65,11 +65,11 @@ void check_wait_accounting() {
 }
 
 void check_metrics_are_emitted() {
-    const std::string out = facerec::Metrics().to_prometheus();
+    const std::string out = facer::Metrics().to_prometheus();
     // 新指标必须真的出现在 /metrics 里：只加成员不加 write_prometheus 行是静默失效。
-    for (const char* needle : {"facerec_queue_wait_ms_count",
-                               "facerec_queue_expired_total",
-                               "facerec_queue_dropped_total"}) {
+    for (const char* needle : {"facer_queue_wait_ms_count",
+                               "facer_queue_expired_total",
+                               "facer_queue_dropped_total"}) {
         check(out.find(needle) != std::string::npos,
               std::string("/metrics exposes ") + needle);
     }

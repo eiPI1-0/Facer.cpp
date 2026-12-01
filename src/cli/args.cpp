@@ -9,8 +9,8 @@
 
 #include "app/config.hpp"
 
-// args.cpp 现在需要 facerec（`PipelineConfig` / `Knob` / `knobs()` 都在里面）。
-using namespace facerec;
+// args.cpp 现在需要 facer（`PipelineConfig` / `Knob` / `knobs()` 都在里面）。
+using namespace facer;
 
 
 namespace cli {

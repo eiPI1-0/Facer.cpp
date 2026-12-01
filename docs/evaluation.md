@@ -16,7 +16,7 @@ gallery (1 − 0.99^609). That is arithmetic, not a prediction.
 
 Measured on LFW (deepfunneled) through the **production** path — YuNet detection, landmark
 alignment, MobileFaceNet, the same letterbox canvas, the same enrollment fusion — with
-photos held out of enrollment (`./main evaluate <dataset>`):
+photos held out of enrollment (`./facer evaluate <dataset>`):
 
 | thresh | 1:1 FAR | 1:1 FRR | 1:N FAR, N=610 | 1:N FAR, N=1680 | 1:N FRR, N=610 |
 |---|---|---|---|---|---|
@@ -47,7 +47,7 @@ threshold choice buys you past the model.
 Two columns and one word are there deliberately:
 
 - **1:1 and 1:N are separate columns.** `/v1/compare` and `compare_faces` are 1:1;
-  `/v1/identify`, `/v1/verify` and `./main verify` are 1:N. A threshold tuned on one is
+  `/v1/identify`, `/v1/verify` and `./facer verify` are 1:N. A threshold tuned on one is
   wrong for the other by orders of magnitude.
 - **`unreachable` and measurement resolution.** N people give N(N−1) impostor pairs, so a
   FAR below 1/(pairs) cannot be certified — only extrapolated. The report says `unreachable`
@@ -61,7 +61,7 @@ recognize.thresh=0.20 against a 200-person gallery admits strangers: an unenroll
 matched to somebody with probability 95.3% (per-pair rate 1.518e-02 over 39800 gallery
 cross-matches; a gallery-side estimate is good to the order of magnitude, not the third digit -
 on LFW it ran 11 points high vs held-out probes). Raise recognize.thresh, or calibrate on your
-own population with './main evaluate <dataset>'.
+own population with './facer evaluate <dataset>'.
 ```
 
 And the opposite failure — a threshold that looks safe but only because the gallery is too small
@@ -70,7 +70,7 @@ to see the tail:
 ```
 recognize.thresh=0.45 against a 200-person gallery: no cross-person pair among 39800 exceeded
 it, so the expected false-accept rate is below 5.0e-03 (this gallery's one-pair resolution).
-Enroll more people, or run './main evaluate <dataset>' for a tighter number.
+Enroll more people, or run './facer evaluate <dataset>' for a tighter number.
 ```
 
 `serve` logs it as a `threshold_check` event (WARN once the estimate reaches
@@ -98,7 +98,7 @@ false accept emits no error, no 503 and no latency spike: it looks exactly like 
 To get a number that applies to *your* population, measure on your own photos:
 
 ```sh
-./main evaluate /path/to/dataset --gallery-photos 2 --probe-photos 2 --workers 8 --csv t.csv
+./facer evaluate /path/to/dataset --gallery-photos 2 --probe-photos 2 --workers 8 --csv t.csv
 # same layout as data/: one directory per person, >=4 photos each. The first 2 photos are
 # the enrollment side; the next 2 are held out and never enrolled. --limit/--seed sample
 # identities deterministically.
@@ -112,9 +112,9 @@ so the corpus is the ModelScope re-host of the Kaggle LFW package: dataset
 
 ```sh
 # 610 identities (those with >= 4 photos): 2 enrolled, 2 held out
-./main evaluate <path>/lfw-deepfunneled --workers 8 --csv lfw_eval.csv
+./facer evaluate <path>/lfw-deepfunneled --workers 8 --csv lfw_eval.csv
 # 1680 identities (those with >= 2 photos): 1 enrolled, 1 held out
-./main evaluate <path>/lfw-deepfunneled --workers 8 --gallery-photos 1 --probe-photos 1 \
+./facer evaluate <path>/lfw-deepfunneled --workers 8 --gallery-photos 1 --probe-photos 1 \
     --csv lfw_eval_1680.csv
 ```
 

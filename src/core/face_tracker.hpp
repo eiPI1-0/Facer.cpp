@@ -5,9 +5,9 @@
 #include "core/face_def.hpp"
 #include "opencv2/opencv.hpp"
 
-// 整个内核在一个命名空间里：`facerec::` 以上是库的边界，
+// 整个内核在一个命名空间里：`facer::` 以上是库的边界，
 // 也是 `api` 往上早就在用的那个名字（见 RFPLAN §6.1）。
-namespace facerec {
+namespace facer {
 
 // 跟踪器交给应用的一帧视图：几何 + 跨帧稳定 ID + 本帧是否有检测支撑。
 //
@@ -90,6 +90,6 @@ private:
 };
 
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif // FACE_TRACKER_HPP

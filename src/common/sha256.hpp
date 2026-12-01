@@ -8,11 +8,11 @@
 // 为什么不链 OpenSSL：本仓库刻意只依赖 OpenCV + pthread（HTTPS 由反向代理终结），
 // 而这里需要的只是一个 32 字节摘要，不是一个密码学库。scripts/get_models.sh 里
 // 校验模型用的也是 sha256，所以这不是引入新概念。
-namespace facerec {
+namespace facer {
 
 // 返回 64 个小写十六进制字符。
 std::string sha256_hex(const std::string& data);
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_SHA256_HPP

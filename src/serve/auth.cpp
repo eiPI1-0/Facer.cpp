@@ -19,7 +19,7 @@
 #include "common/metrics.hpp"    // 请求计数：唯一计数点在本文件的访问日志钩子
 #include "common/sha256.hpp"
 
-namespace facerec {
+namespace facer {
 
 thread_local std::string tl_caller;
 thread_local std::chrono::steady_clock::time_point tl_request_start;
@@ -207,7 +207,7 @@ void install_access_control(httplib::Server& svr, const TokenTable& tokens, bool
                           std::string("\"svc\":\"") + svc + "\",\"deadline_ms\":" +
                               std::to_string(queue_deadline_ms) +
                               ",\"note\":\"subsequent sheds are counted in "
-                              "facerec_queue_expired_total, not logged\"");
+                              "facer_queue_expired_total, not logged\"");
             }
             return httplib::Server::HandlerResponse::Handled;
         }
@@ -218,7 +218,7 @@ void install_access_control(httplib::Server& svr, const TokenTable& tokens, bool
         if (!tokens.authenticate(bearer(req), caller)) {
             // 安全事件不受 quiet 影响：拒绝行在下面的 logger 里必出（status >= 400）。
             res.status = 401;
-            res.set_header("WWW-Authenticate", "Bearer realm=\"facerec\"");
+            res.set_header("WWW-Authenticate", "Bearer realm=\"facer\"");
             res.set_content("{\"status\":\"error\",\"error\":\"unauthorized\"}",
                             "application/json");
             return httplib::Server::HandlerResponse::Handled;
@@ -281,4 +281,4 @@ std::string token_file_line(const std::string& name, const std::string& token) {
     return name + ":sha256:" + sha256_hex(token);
 }
 
-}  // namespace facerec
+}  // namespace facer

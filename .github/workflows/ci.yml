@@ -71,15 +71,15 @@ jobs:
 
       - name: config.example.yml is the dump (drift guard)
         run: |
-          build/main --dump-config > /tmp/dump.yml
+          build/facer --dump-config > /tmp/dump.yml
           # A knob added or renamed without regenerating the example shows up here, not in review.
           diff -u config.example.yml /tmp/dump.yml
 
       - name: CLI smoke — help works, a typo is rejected
         run: |
-          build/main --help > /dev/null
+          build/facer --help > /dev/null
           # `compaer` must be an unknown subcommand, not a video source that fails to open.
-          if build/main compaer > /tmp/typo.log 2>&1; then
+          if build/facer compaer > /tmp/typo.log 2>&1; then
             echo "::error::an unknown subcommand was accepted (exit 0)"
             cat /tmp/typo.log
             exit 1

@@ -8,7 +8,7 @@
 
 #include "serve/admission.hpp"
 
-namespace facerec {
+namespace facer {
 
 // 包装 httplib::ThreadPool：测量队列等待、给队列加硬上限、并把"连接被 worker 取走时的
 // 排队时长"交给 admission（见 admission.hpp），让 deadline 能跨两段连续生效。
@@ -69,6 +69,6 @@ private:
     DropCb drop_cb_;
 };
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_TIMED_QUEUE_HPP

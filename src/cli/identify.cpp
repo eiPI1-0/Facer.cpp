@@ -10,14 +10,14 @@
 #include <string>
 #include <vector>
 
-// .cpp 里用 using-directive（头文件里绝不）：内核在 `facerec::`，见 RFPLAN §6.1。
-using namespace facerec;
+// .cpp 里用 using-directive（头文件里绝不）：内核在 `facer::`，见 RFPLAN §6.1。
+using namespace facer;
 
 using namespace cli;   // 实现文件内引入，不污染任何头文件
 
 void identify_usage() {
     std::cout
-        << "Usage: facerec identify --image <path> [options]\n"
+        << "Usage: facer identify --image <path> [options]\n"
         << "\nOptions:\n"
         << "  --image <path>            输入图片（必填）\n"
         << "  --top-k <N>               返回前 N 名候选（默认 5）\n"
@@ -31,7 +31,7 @@ void identify_usage() {
 }
 
 int cmd_identify(int argc, char* argv[]) {
-    facerec::IdentifyOptions opt;
+    facer::IdentifyOptions opt;
     ConfigArgs cfg_args;
     std::string image_path;
     bool dump_only = false;
@@ -94,7 +94,7 @@ int cmd_identify(int argc, char* argv[]) {
         } else if (arg == "-h" || arg == "--help") {
             show_help = true;
         } else if (arg.rfind("-", 0) != 0 && image_path.empty()) {
-            image_path = arg;   // 位置参数兼容：facerec identify photo.jpg
+            image_path = arg;   // 位置参数兼容：facer identify photo.jpg
         } else {
             std::cerr << "Unknown option: " << arg << std::endl;
             return -1;
@@ -112,7 +112,7 @@ int cmd_identify(int argc, char* argv[]) {
     }
     {
         std::string size_err;
-        if (!facerec::valid_detector_size(opt.detector_w, opt.detector_h, &size_err)) {
+        if (!facer::valid_detector_size(opt.detector_w, opt.detector_h, &size_err)) {
             std::cerr << "--detector-input: " << size_err << std::endl;
             return -1;
         }
@@ -126,17 +126,17 @@ int cmd_identify(int argc, char* argv[]) {
 
     cv::Mat img = cv::imread(image_path, cv::IMREAD_COLOR);
     if (img.empty()) {
-        std::cout << facerec::error_to_json("cannot read image: " + image_path, "bad_image")
+        std::cout << facer::error_to_json("cannot read image: " + image_path, "bad_image")
                   << std::endl;
         return 2;
     }
 
     try {
-        facerec::Pipeline pipeline(cfg);
-        facerec::IdentifyResult result = pipeline.identify(img, opt, image_path);
-        std::cout << facerec::identify_to_json(result, opt) << std::endl;
+        facer::Pipeline pipeline(cfg);
+        facer::IdentifyResult result = pipeline.identify(img, opt, image_path);
+        std::cout << facer::identify_to_json(result, opt) << std::endl;
     } catch (const cv::Exception& e) {
-        std::cout << facerec::error_to_json(e.what(), "pipeline_error") << std::endl;
+        std::cout << facer::error_to_json(e.what(), "pipeline_error") << std::endl;
         return 3;
     }
     return 0;

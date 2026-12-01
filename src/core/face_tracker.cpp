@@ -5,9 +5,9 @@
 #include <cstddef>
 #include <tuple>
 
-// 整个内核在一个命名空间里：`facerec::` 以上是库的边界，
+// 整个内核在一个命名空间里：`facer::` 以上是库的边界，
 // 也是 `api` 往上早就在用的那个名字（见 RFPLAN §6.1）。
-namespace facerec {
+namespace facer {
 
 FaceTracker::FaceTracker(const TrackerParams& params) : p_(params) {
     p_.detect_every = std::max(1, p_.detect_every);
@@ -243,5 +243,5 @@ void FaceTracker::update(const cv::Size& frame, const std::vector<Face>& dets) {
     build_views();
 }
 
-}  // namespace facerec
+}  // namespace facer
 

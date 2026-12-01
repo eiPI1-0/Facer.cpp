@@ -9,7 +9,7 @@
 
 namespace httplib { class Server; }
 
-namespace facerec {
+namespace facer {
 
 // HTTP 服务端的运行参数（超出 PipelineConfig 的那部分）。
 struct ServerOptions {
@@ -67,7 +67,7 @@ struct ServerOptions {
 // 返回 0 = 正常停机，1 = listen 失败（端口占用等）。
 //
 // 形参写成 ::httplib::Server 是有原因的：前向声明必须在全局作用域，
-// 写成 facerec::httplib 会让本命名空间里所有 httplib:: 都解析到这个只有
+// 写成 facer::httplib 会让本命名空间里所有 httplib:: 都解析到这个只有
 // 一个空类的命名空间，后面每个 httplib::Request 都编不过。
 int listen_with_signals(::httplib::Server& svr, const std::string& host, int port,
                         bool reuseport);
@@ -76,6 +76,6 @@ int listen_with_signals(::httplib::Server& svr, const std::string& host, int por
 // 返回 0 表示正常停机；非 0 表示启动失败（端口占用、模型加载失败等）。
 int run_server(const PipelineConfig& cfg, const ServerOptions& opt);
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_SERVER_HPP

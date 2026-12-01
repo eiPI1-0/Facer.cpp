@@ -10,7 +10,7 @@
 #include "app/api.hpp"
 #include "app/config.hpp"
 
-namespace facerec {
+namespace facer {
 
 // 固定 N 个 Pipeline 实例 + 有界并发。
 //
@@ -67,6 +67,6 @@ private:
     Pipeline* p_;
 };
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_PIPELINE_POOL_HPP

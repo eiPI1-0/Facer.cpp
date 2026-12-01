@@ -6,7 +6,7 @@
 #include <iomanip>
 #include <sstream>
 
-namespace facerec {
+namespace facer {
 
 // ---------------------------------------------------------------------------
 // ScoreDist
@@ -273,4 +273,4 @@ std::string EvalReport::to_csv(size_t gallery_n) const {
     return o.str();
 }
 
-}  // namespace facerec
+}  // namespace facer

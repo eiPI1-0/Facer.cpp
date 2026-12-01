@@ -9,9 +9,9 @@
 
 #include <opencv2/core.hpp>
 
-// 配置也在 `facerec::` 里：它是库里最后一个待在全局作用域的公开头。
+// 配置也在 `facer::` 里：它是库里最后一个待在全局作用域的公开头。
 // （层序不变：`app/config.hpp` 谁都能 include，方向仍是向下的。）
-namespace facerec {
+namespace facer {
 
 // 流水线的全部可调项，main.cpp 的唯一来源。
 // 库层（engine.hpp / gallery.hpp）绝不包含本头：把 app 层概念漏进库头 = 每次调参全量重编。
@@ -27,7 +27,7 @@ struct PipelineConfig {
     // 所有 worker 读同一个文件，并把它作为结果缓存指纹的一部分。
     std::string gallery_index  = "./gallery.idx";
     // 进程内 bearer 鉴权（PLAN.md D3）：空 = 关闭，此时只允许绑 loopback。
-    // 文件只存 sha256，磁盘上没有可用凭据；`./main token --name x` 生成一行。
+    // 文件只存 sha256，磁盘上没有可用凭据；`./facer token --name x` 生成一行。
     std::string auth_tokens_file = "";
     // 结构化日志目的地：stderr（默认）| off | 文件路径。审计行与运行行共用它 ——
     // 同一份 JSON-lines 流按时间交错，排障不需要跨文件对时间戳。查询行不含 person_id。
@@ -49,7 +49,7 @@ struct PipelineConfig {
 
     // 识别与显示
     //
-    // 默认 0.45 是**量出来的**，不是选好的（./main evaluate 在 LFW 上跑出的表，见
+    // 默认 0.45 是**量出来的**，不是选好的（./facer evaluate 在 LFW 上跑出的表，见
     // README "阈值"一节）。关键事实：identify 是对整个库取最大值，所以同一个阈值的
     // 误接受率随库增长：单对比 FAR@0.20 = 1.26%，而在 610 人库里 1:N 误接受率是
     // 99.7%，在 1680 人库里是 100%。0.45 是"FRR 开始陡峭上升之前能拿到的最大安全
@@ -143,5 +143,5 @@ bool check_model_files(const PipelineConfig& cfg, std::string& err,
 void dump_config(std::ostream& os, const PipelineConfig& cfg);
 
 
-}  // namespace facerec
+}  // namespace facer
 #endif  // CONFIG_HPP

@@ -20,11 +20,11 @@
 #include "app/evaluation.hpp"
 #include "common/sha256.hpp"
 
-namespace facerec {
+namespace facer {
 
 namespace {
 
-constexpr const char* kMagic = "facerec-gallery";
+constexpr const char* kMagic = "facer-gallery";
 constexpr const char* kFormatVersion = "1";
 
 struct FileStamp {
@@ -397,4 +397,4 @@ Gallery Gallery::load(const std::string& path, std::string* err) {
     return g;
 }
 
-}  // namespace facerec
+}  // namespace facer

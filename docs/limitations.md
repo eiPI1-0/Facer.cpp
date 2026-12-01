@@ -32,7 +32,7 @@ Related: [evaluation.md](evaluation.md), [models.md](models.md), [architecture.m
 - The example gallery the docs and the screenshot use holds 2 identities with 1 photo each (the
   public-domain NASA portraits, enrolled as `alice` and `bob`) — useful as a regression signal,
   **not** an accuracy benchmark. Nothing in the repo is a labeled face dataset; the accuracy numbers
-  come from LFW via `./main evaluate`, which needs the corpus downloaded separately and is run by hand.
+  come from LFW via `./facer evaluate`, which needs the corpus downloaded separately and is run by hand.
 - The pinned **fused** YuNet export computes its last level unreliably under OpenCV 4.13:
   6 of its 1076 anchors (stride 64) come out buffer-state dependent — per Net instance, and
   stable for that instance — which is how `nan` scores and ghost boxes once reached clients.
@@ -44,10 +44,10 @@ Related: [evaluation.md](evaluation.md), [models.md](models.md), [architecture.m
   evaluation report, and the source layout itself (`layers`: include direction plus "every
   `.cpp` is listed in `CMakeLists.txt`") — all without model weights, in ~0.7 s. CI
   (`.github/workflows/ci.yml`: ubuntu-24.04 + distro `libopencv-dev`) runs exactly those five on every
-  push, plus two guards a human used to eyeball — `./main --dump-config` byte-equals
-  `config.example.yml`, and `./main compaer` is refused as an unknown subcommand. It fetches no weights
+  push, plus two guards a human used to eyeball — `./facer --dump-config` byte-equals
+  `config.example.yml`, and `./facer compaer` is refused as an unknown subcommand. It fetches no weights
   and no photos, so there is still no CI for accuracy, latency or serving behaviour, and no lint config;
-  the accuracy path is exercised only by `./main evaluate`, which needs a real dataset and is therefore
+  the accuracy path is exercised only by `./facer evaluate`, which needs a real dataset and is therefore
   run by hand.
 
 ---

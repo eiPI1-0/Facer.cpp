@@ -14,7 +14,7 @@
 #include "core/engine.hpp"
 #include "app/gallery.hpp"
 
-namespace facerec {
+namespace facer {
 
 // 单次识别请求的可调项。全部是请求级参数：改阈值不需要重启进程。
 struct IdentifyOptions {
@@ -171,6 +171,6 @@ bool valid_detector_size(int w, int h, std::string* err = nullptr);
 std::string json_escape(const std::string& s);
 std::string format_float(double v, int precision = 4);
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_API_HPP

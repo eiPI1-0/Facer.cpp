@@ -10,8 +10,8 @@ Related: [serving.md](serving.md) (the HTTP transport shares its access control)
 ### mcp — Model Context Protocol tools
 
 ```sh
-./main mcp                        # stdio (Claude Desktop / IDE)
-./main mcp --transport http --port 8081 --workers 8    # POST /mcp
+./facer mcp                        # stdio (Claude Desktop / IDE)
+./facer mcp --transport http --port 8081 --workers 8    # POST /mcp
 ```
 
 Four read-only tools, each with a JSON Schema:
@@ -25,7 +25,7 @@ Four read-only tools, each with a JSON Schema:
 
 **Enrollment is deliberately not a tool.** Writing biometric templates is a
 non-retractable action and must not be reachable from a prompt-injectable caller; use
-`facerec enroll` or an admin API instead. Calling `enroll_person` returns
+`facer enroll` or an admin API instead. Calling `enroll_person` returns
 `-32602 unknown tool`.
 
 The `identify_faces` description (which the model actually reads) states that
@@ -35,7 +35,7 @@ identity — a low score is not a weak guess, it is "not this person".
 Claude Desktop / MCP client config:
 
 ```json
-{"mcpServers":{"facerec":{"command":"/abs/path/build/main",
+{"mcpServers":{"facer":{"command":"/abs/path/build/facer",
                           "args":["mcp"],
                           "cwd":"/abs/path/build"}}}
 ```

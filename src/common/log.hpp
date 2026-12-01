@@ -16,7 +16,7 @@
 #include <mutex>
 #include <string>
 
-namespace facerec {
+namespace facer {
 
 // 枚举顺序即严重度顺序（Off 最低），`event()` 用 `<=` 比较，所以 parse 之后不必再排序。
 enum class LogLevel { Off = 0, Error = 1, Warn = 2, Info = 3, Debug = 4 };
@@ -70,6 +70,6 @@ private:
     mutable std::mutex m_;
 };
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_LOG_HPP

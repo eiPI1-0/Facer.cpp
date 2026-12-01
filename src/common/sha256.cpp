@@ -5,7 +5,7 @@
 #include <cstring>
 #include <vector>
 
-namespace facerec {
+namespace facer {
 
 namespace {
 
@@ -85,4 +85,4 @@ std::string sha256_hex(const std::string& data) {
     return out;
 }
 
-}  // namespace facerec
+}  // namespace facer

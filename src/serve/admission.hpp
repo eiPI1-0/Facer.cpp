@@ -1,7 +1,7 @@
 #ifndef FACERECOGNITION_ADMISSION_HPP
 #define FACERECOGNITION_ADMISSION_HPP
 
-namespace facerec {
+namespace facer {
 namespace admission {
 
 // "等容量"的账本：一个请求从进入 HTTP 任务队列到借到 pipeline，等多久。
@@ -61,6 +61,6 @@ inline long long pool_budget_ms(long long deadline, double already_queued_ms) {
 }
 
 }  // namespace admission
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_ADMISSION_HPP

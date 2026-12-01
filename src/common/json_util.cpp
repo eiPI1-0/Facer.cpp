@@ -1,6 +1,6 @@
 #include "common/json_util.hpp"
 
-namespace facerec::json {
+namespace facer::json {
 
 namespace {
 
@@ -135,4 +135,4 @@ std::string object(const std::string& body, const std::string& key) {
     return {};   // 括号不配平
 }
 
-}  // namespace facerec::json
+}  // namespace facer::json

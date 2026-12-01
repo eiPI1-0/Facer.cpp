@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-namespace facerec {
+namespace facer {
 
 namespace {
 
@@ -71,4 +71,4 @@ std::string base64_decode(const std::string& in) {
     return out;
 }
 
-}  // namespace facerec
+}  // namespace facer

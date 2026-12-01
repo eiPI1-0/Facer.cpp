@@ -1,9 +1,9 @@
 #include "core/utils.hpp"
 #include <cmath>
 
-// 整个内核在一个命名空间里：`facerec::` 以上是库的边界，
+// 整个内核在一个命名空间里：`facer::` 以上是库的边界，
 // 也是 `api` 往上早就在用的那个名字（见 RFPLAN §6.1）。
-namespace facerec {
+namespace facer {
 
 void nms(std::vector<Face>& dets,
          const float thresh) {
@@ -121,5 +121,5 @@ cv::Mat letterbox(const cv::Mat& img, const cv::Size& size, const cv::Scalar& bo
     return out;
 }
 
-}  // namespace facerec
+}  // namespace facer
 

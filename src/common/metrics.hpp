@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace facerec {
+namespace facer {
 
 // 固定桶的直方图。桶边界按本项目的实测尺度挑（毫秒）：检测 ~1 ms、提取 ~5 ms/脸、
 // 单请求 ~10 ms、放大到 1 s 兜住异常。
@@ -33,7 +33,7 @@ public:
         total_.fetch_add(1, std::memory_order_relaxed);
     }
 
-    // Prometheus 文本格式（含 _bucket/_sum/_count）。前缀固定 facerec_。
+    // Prometheus 文本格式（含 _bucket/_sum/_count）。前缀固定 facer_。
     void write_prometheus(std::string& out, const std::string& labels) const;
 
     const char* name() const { return name_; }
@@ -160,6 +160,6 @@ public:
     std::string to_prometheus() const;
 };
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_METRICS_HPP

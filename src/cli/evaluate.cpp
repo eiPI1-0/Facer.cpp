@@ -21,14 +21,14 @@
 #include <string>
 #include <vector>
 
-// .cpp 里用 using-directive（头文件里绝不）：内核在 `facerec::`，见 RFPLAN §6.1。
-using namespace facerec;
+// .cpp 里用 using-directive（头文件里绝不）：内核在 `facer::`，见 RFPLAN §6.1。
+using namespace facer;
 
 using namespace cli;   // 实现文件内引入，不污染任何头文件
 
 void print_evaluate_usage() {
     std::cout <<
-        "Usage: facerec evaluate <dataset-dir> [options]\n"
+        "Usage: facer evaluate <dataset-dir> [options]\n"
         "  <dataset-dir> must contain one subdirectory per identity, each holding\n"
         "  that person's photos (same layout as ./data/, but with held-out photos).\n"
         "\n"
@@ -208,7 +208,7 @@ int cmd_evaluate(int argc, char* argv[]) {
               << " identities (" << workers << " pipelines)..." << std::endl;
 
     {
-        facerec::PipelinePool pool(cfg, workers);
+        facer::PipelinePool pool(cfg, workers);
         const int nthreads = static_cast<int>(pool.size());
         std::vector<std::thread> threads;
         threads.reserve(nthreads);
@@ -216,7 +216,7 @@ int cmd_evaluate(int argc, char* argv[]) {
             threads.emplace_back([&] {
                 // 一个 worker 全程只借一次：借两次会在两次之间让出 pipeline，白白多一次
                 // 排队，而且这里的超时语义应该是“永不放弃”。
-                facerec::Lease lease(pool, std::chrono::milliseconds(24 * 3600 * 1000));
+                facer::Lease lease(pool, std::chrono::milliseconds(24 * 3600 * 1000));
                 if (!lease) return;
                 size_t j;
                 while ((j = next.fetch_add(1)) < jobs.size()) {
@@ -245,7 +245,7 @@ int cmd_evaluate(int argc, char* argv[]) {
     }
 
     // 按身份切分：只用**有可用脸**的照片，注册侧与留出侧不相交。
-    std::vector<facerec::EvalPerson> people(ids.size());
+    std::vector<facer::EvalPerson> people(ids.size());
     for (size_t k = 0; k < ids.size(); ++k) people[k].name = ids[k];
     for (size_t j = 0; j < jobs.size(); ++j) {
         if (feats[j].empty()) continue;
@@ -279,10 +279,10 @@ int cmd_evaluate(int argc, char* argv[]) {
     std::sort(ts.begin(), ts.end());
     ts.erase(std::unique(ts.begin(), ts.end()), ts.end());
 
-    const facerec::EvalReport rep = facerec::evaluate_dataset(people, ts);
+    const facer::EvalReport rep = facer::evaluate_dataset(people, ts);
     std::cout << rep.to_text(rep.persons);
     std::cout << "\ncurrent default recognize.thresh = "
-              << facerec::format_float(cfg.recogn_thresh, 4) << "\n";
+              << facer::format_float(cfg.recogn_thresh, 4) << "\n";
     for (const auto& r : rep.rows) {
         if (std::abs(r.thresh - cfg.recogn_thresh) < 1e-9) {
             std::printf("  at that threshold: FAR 1:1=%.6f  FRR 1:1=%.6f  "

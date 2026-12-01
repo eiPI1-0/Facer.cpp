@@ -10,14 +10,14 @@
 #include <string>
 #include <vector>
 
-// .cpp 里用 using-directive（头文件里绝不）：内核在 `facerec::`，见 RFPLAN §6.1。
-using namespace facerec;
+// .cpp 里用 using-directive（头文件里绝不）：内核在 `facer::`，见 RFPLAN §6.1。
+using namespace facer;
 
 using namespace cli;   // 实现文件内引入，不污染任何头文件
 
 void compare_usage() {
     std::cout
-        << "Usage: facerec compare <img-a> <img-b> [options]\n"
+        << "Usage: facer compare <img-a> <img-b> [options]\n"
         << "\nOptions:\n"
         << "  --config <path>           配置文件\n"
         << "  --set key=value           覆盖单个配置项，可重复\n"
@@ -76,16 +76,16 @@ int cmd_compare(int argc, char* argv[]) {
     if (!check_assets(cfg)) return -1;
 
     try {
-        facerec::Pipeline pipeline(cfg);
+        facer::Pipeline pipeline(cfg);
         cv::Mat a = cv::imread(img_a, cv::IMREAD_COLOR);
         cv::Mat b = cv::imread(img_b, cv::IMREAD_COLOR);
         if (a.empty()) {
-            std::cout << facerec::error_to_json("cannot read image: " + img_a, "bad_image")
+            std::cout << facer::error_to_json("cannot read image: " + img_a, "bad_image")
                       << std::endl;
             return 2;
         }
         if (b.empty()) {
-            std::cout << facerec::error_to_json("cannot read image: " + img_b, "bad_image")
+            std::cout << facer::error_to_json("cannot read image: " + img_b, "bad_image")
                       << std::endl;
             return 2;
         }
@@ -93,7 +93,7 @@ int cmd_compare(int argc, char* argv[]) {
         cv::Mat fa = pipeline.embed_image(a, 0);
         cv::Mat fb = pipeline.embed_image(b, 0);
         if (fa.empty() || fb.empty()) {
-            std::cout << facerec::error_to_json(
+            std::cout << facer::error_to_json(
                 "no face detected in one of the images", "no_face") << std::endl;
             return 2;
         }
@@ -103,13 +103,13 @@ int cmd_compare(int argc, char* argv[]) {
         const double nb = cv::norm(fb);
         const double cos = (na > 0 && nb > 0) ? dot / (na * nb) : 0.0;
 
-        std::cout << "{\"status\":\"ok\",\"cosine\":" << facerec::format_float(cos, 6)
-                  << ",\"image_a\":\"" << facerec::json_escape(img_a) << "\","
-                  << "\"image_b\":\"" << facerec::json_escape(img_b) << "\"}"
+        std::cout << "{\"status\":\"ok\",\"cosine\":" << facer::format_float(cos, 6)
+                  << ",\"image_a\":\"" << facer::json_escape(img_a) << "\","
+                  << "\"image_b\":\"" << facer::json_escape(img_b) << "\"}"
                   << std::endl;
         return 0;
     } catch (const cv::Exception& e) {
-        std::cout << facerec::error_to_json(e.what(), "pipeline_error") << std::endl;
+        std::cout << facer::error_to_json(e.what(), "pipeline_error") << std::endl;
         return 3;
     }
 }

@@ -2,7 +2,7 @@
 
 #include <sstream>
 
-namespace facerec {
+namespace facer {
 
 namespace detail {
 // 毫秒：1/2/5/10/20/50/100/200/500/1k/5k/30k 覆盖实测的 1–90 ms 区间并兜住异常。
@@ -21,11 +21,11 @@ std::string label_suffix(const std::string& labels) { return labels; }
 
 void Histogram::write_prometheus(std::string& out, const std::string& labels) const {
     const std::string ls = label_suffix(labels);
-    out += "# HELP facerec_";
+    out += "# HELP facer_";
     out += name_;
     out += ' ';
     out += help_;
-    out += "\n# TYPE facerec_";
+    out += "\n# TYPE facer_";
     out += name_;
     out += " histogram\n";
 
@@ -33,13 +33,13 @@ void Histogram::write_prometheus(std::string& out, const std::string& labels) co
     for (size_t i = 0; i < n_; ++i) {
         cumulative += counts_[i].load(std::memory_order_relaxed);
         std::ostringstream line;
-        line << "facerec_" << name_ << "_bucket{le=\"" << bounds_[i] << "\"";
+        line << "facer_" << name_ << "_bucket{le=\"" << bounds_[i] << "\"";
         if (!ls.empty()) line << ls;
         line << "} " << cumulative << "\n";
         out += line.str();
     }
     std::ostringstream inf;
-    inf << "facerec_" << name_ << "_bucket{le=\"+Inf\"";
+    inf << "facer_" << name_ << "_bucket{le=\"+Inf\"";
     if (!ls.empty()) inf << ls;
     inf << "} " << total_.load(std::memory_order_relaxed) << "\n";
     out += inf.str();
@@ -47,22 +47,22 @@ void Histogram::write_prometheus(std::string& out, const std::string& labels) co
     const double sum_ms =
         static_cast<double>(sum_milli_.load(std::memory_order_relaxed)) / 1000.0;
     std::ostringstream sum;
-    sum << "facerec_" << name_ << "_sum" << (ls.empty() ? "" : ls) << " " << sum_ms << "\n";
+    sum << "facer_" << name_ << "_sum" << (ls.empty() ? "" : ls) << " " << sum_ms << "\n";
     out += sum.str();
     std::ostringstream count;
-    count << "facerec_" << name_ << "_count" << (ls.empty() ? "" : ls) << " "
+    count << "facer_" << name_ << "_count" << (ls.empty() ? "" : ls) << " "
           << total_.load(std::memory_order_relaxed) << "\n";
     out += count.str();
 }
 
 void Counter::write_prometheus(std::string& out, const std::string& labels) const {
-    out += "# HELP facerec_";
+    out += "# HELP facer_";
     out += name_;
     out += ' ';
     out += help_;
-    out += "\n# TYPE facerec_";
+    out += "\n# TYPE facer_";
     out += name_;
-    out += " counter\nfacerec_";
+    out += " counter\nfacer_";
     out += name_;
     out += labels;
     out += ' ';
@@ -71,16 +71,16 @@ void Counter::write_prometheus(std::string& out, const std::string& labels) cons
 }
 
 void LabeledCounter::write_prometheus(std::string& out) const {
-    out += "# HELP facerec_";
+    out += "# HELP facer_";
     out += name_;
     out += ' ';
     out += help_;
-    out += "\n# TYPE facerec_";
+    out += "\n# TYPE facer_";
     out += name_;
     out += " counter\n";
     std::lock_guard<std::mutex> lk(m_);
     for (const auto& kv : values_) {  // std::map：已按标签字典序
-        out += "facerec_";
+        out += "facer_";
         out += name_;
         out += '{';
         out += kv.first;
@@ -117,4 +117,4 @@ std::string Metrics::to_prometheus() const {
     return out;
 }
 
-}  // namespace facerec
+}  // namespace facer

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <sstream>
 
-namespace facerec {
+namespace facer {
 
 ResultCache::ResultCache(std::string fingerprint, size_t max_entries, size_t max_bytes)
     : fingerprint_(std::move(fingerprint)), max_entries_(max_entries), max_bytes_(max_bytes) {}
@@ -92,4 +92,4 @@ ResultCache::Stats ResultCache::stats() const {
     return s;
 }
 
-}  // namespace facerec
+}  // namespace facer

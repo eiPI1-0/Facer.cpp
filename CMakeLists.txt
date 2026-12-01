@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.10)
 
-project(FaceRecognition)
+project(Facer)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,39 +18,39 @@ include_directories(${OpenCV_INCLUDE_DIRS})
 
 # 单一源码根：src/。项目头一律 include 成 "<层>/<文件>"（如 "core/engine.hpp"），
 # 于是依赖方向写在 include 行里；层序与检查见 scripts/check_layers.py。
-set(FACEREC_ROOT ${CMAKE_SOURCE_DIR})
+set(FACER_ROOT ${CMAKE_SOURCE_DIR})
 
 # ---- 层 common：叶子，不依赖本项目任何东西 ----
-add_library(facerec_common STATIC
+add_library(facer_common STATIC
     src/common/log.cpp
     src/common/json_util.cpp
     src/common/encoding.cpp
     src/common/sha256.cpp
     src/common/metrics.cpp
 )
-target_include_directories(facerec_common PUBLIC ${FACEREC_ROOT}/src)
-target_link_libraries(facerec_common PUBLIC Threads::Threads)
+target_include_directories(facer_common PUBLIC ${FACER_ROOT}/src)
+target_link_libraries(facer_common PUBLIC Threads::Threads)
 
 # ---- 层 core：识别内核，只用 OpenCV（不认识 config / JSON / 网络）----
-add_library(facerec_core STATIC
+add_library(facer_core STATIC
     src/core/priorbox.cpp
     src/core/detector_head.cpp
     src/core/utils.cpp
     src/core/engine.cpp
     src/core/face_tracker.cpp
 )
-target_include_directories(facerec_core PUBLIC ${FACEREC_ROOT}/src)
-target_link_libraries(facerec_core PUBLIC facerec_common ${OpenCV_LIBS})
+target_include_directories(facer_core PUBLIC ${FACER_ROOT}/src)
+target_link_libraries(facer_core PUBLIC facer_common ${OpenCV_LIBS})
 
 # ---- 层 app：配置 + 库 + 阈值 + 三个外壳共享的结果格式 ----
-add_library(facerec_app STATIC
+add_library(facer_app STATIC
     src/app/config.cpp
     src/app/evaluation.cpp
     src/app/gallery.cpp
     src/app/api.cpp
 )
-target_include_directories(facerec_app PUBLIC ${FACEREC_ROOT}/src)
-target_link_libraries(facerec_app PUBLIC facerec_core)
+target_include_directories(facer_app PUBLIC ${FACER_ROOT}/src)
+target_link_libraries(facer_app PUBLIC facer_core)
 
 # ---- cpp-httplib 的两个宏必须对**每个**包含它的 TU 一致 ----
 # listen backlog 默认是 **5**（httplib.h:117，且 listen() 没有 backlog 参数，只能靠宏）。
@@ -64,29 +64,29 @@ target_link_libraries(facerec_app PUBLIC facerec_core)
 # 语义不该随客户端填的 Content-Type 变化，所以把上限钉到远高于 payload 上限。
 # 按 target 手抄这两个宏 = "新 target 忘了抄就静默换个上限"，所以做成 INTERFACE target：
 # 谁包含 httplib，谁就必须链它。（CMake 3.10 没有 add_compile_definitions，3.12 才有。）
-add_library(facerec_httplib INTERFACE)
-target_include_directories(facerec_httplib INTERFACE ${FACEREC_ROOT}/third_party)
-target_compile_definitions(facerec_httplib INTERFACE
+add_library(facer_httplib INTERFACE)
+target_include_directories(facer_httplib INTERFACE ${FACER_ROOT}/third_party)
+target_compile_definitions(facer_httplib INTERFACE
     CPPHTTPLIB_LISTEN_BACKLOG=1024
     CPPHTTPLIB_FORM_URL_ENCODED_PAYLOAD_MAX_LENGTH=268435456
 )
 
 # ---- 层 serve：传输与容量（HTTP / MCP / 鉴权 / 池 / 缓存）----
-add_library(facerec_serve STATIC
+add_library(facer_serve STATIC
     src/serve/auth.cpp
     src/serve/pipeline_pool.cpp
     src/serve/result_cache.cpp
     src/serve/server.cpp
     src/serve/mcp.cpp
 )
-target_include_directories(facerec_serve PUBLIC ${FACEREC_ROOT}/src)
-target_link_libraries(facerec_serve PUBLIC facerec_app facerec_common facerec_httplib)
+target_include_directories(facer_serve PUBLIC ${FACER_ROOT}/src)
+target_link_libraries(facer_serve PUBLIC facer_app facer_common facer_httplib)
 
 # ---- 层 cli + 入口 ----
 # 一个子命令一个文件：cmd_* 的名字与签名声明在 src/cli/cli.hpp，所以入口的分发表不随
 # 拆分变化。逐个列出是故意的——scripts/check_layers.py 会断言每个 src/**/*.cpp 都出现在
 # 这里，漏一个就是 ctest 失败（而不是"编过了但没跑"）。
-add_executable(main
+add_executable(facer
     src/main.cpp
     src/cli/args.cpp
     src/cli/demo.cpp
@@ -99,7 +99,7 @@ add_executable(main
     src/cli/verify.cpp
     src/cli/evaluate.cpp
 )
-target_link_libraries(main PRIVATE facerec_serve)
+target_link_libraries(facer PRIVATE facer_serve)
 
 # ---- 回归测试（PLAN.md D6）----
 # 只放"纯函数"层的东西：不需要模型、不需要摄像头、不需要网络，`ctest` 在任何机器上都能跑。
@@ -109,24 +109,24 @@ if(FACEREC_BUILD_TESTS)
     enable_testing()
 
     add_executable(decode_gates tests/decode_gates.cpp)
-    target_link_libraries(decode_gates PRIVATE facerec_core)
+    target_link_libraries(decode_gates PRIVATE facer_core)
     add_test(NAME decode_gates COMMAND decode_gates)
 
     # tracker 的六条脚本化序列：纯跟踪入口驱动，不加载模型（见 face_tracker.hpp）。
     add_executable(tracker_scenarios tests/tracker_scenarios.cpp)
-    target_link_libraries(tracker_scenarios PRIVATE facerec_core)
+    target_link_libraries(tracker_scenarios PRIVATE facer_core)
     add_test(NAME tracker_scenarios COMMAND tracker_scenarios)
 
     # 准入控制：端到端"等容量"预算在两个准入点之间的连续性、以及 httplib 按连接而不是
     # 按请求排队带来的记账语义。不需要模型与网络（metrics.cpp 是纯计数器）。
     add_executable(admission tests/admission.cpp)
-    target_link_libraries(admission PRIVATE facerec_common)
+    target_link_libraries(admission PRIVATE facer_common)
     add_test(NAME admission COMMAND admission)
 
     # 阈值评测的统计层：用已知角度的手造特征断言 FAR/FRR。不需要模型与数据 ——
     # 错的不是分数（那由模型决定），是分数到阈值的映射（那由这份代码决定）。
     add_executable(evaluation tests/evaluation.cpp)
-    target_link_libraries(evaluation PRIVATE facerec_app)
+    target_link_libraries(evaluation PRIVATE facer_app)
     add_test(NAME evaluation COMMAND evaluation)
 
     # 布局守卫：include 只能向下（见 RFPLAN.md §3.1）。缺 python3 时跳过并留一条 WARNING，
@@ -134,13 +134,13 @@ if(FACEREC_BUILD_TESTS)
     find_program(FACEREC_PYTHON3 NAMES python3)
     if(FACEREC_PYTHON3)
         add_test(NAME layers
-                 COMMAND ${FACEREC_PYTHON3} ${FACEREC_ROOT}/scripts/check_layers.py ${FACEREC_ROOT})
+                 COMMAND ${FACEREC_PYTHON3} ${FACER_ROOT}/scripts/check_layers.py ${FACER_ROOT})
     else()
         message(WARNING "python3 not found: the `layers` test is disabled")
     endif()
 
     # augmentation A/B：同一套 warp 种子下，对比不同检测器的 within/between margin。
     add_executable(augmentation_ab tests/augmentation_ab.cpp)
-    target_link_libraries(augmentation_ab PRIVATE facerec_core)
+    target_link_libraries(augmentation_ab PRIVATE facer_core)
     # 不加入 ctest：需要 models/ 和 data/ 资产，且运行时间取决于身份数。
 endif()

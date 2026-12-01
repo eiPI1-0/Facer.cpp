@@ -25,12 +25,12 @@
 #include "common/sha256.hpp"
 #include "serve/timed_queue.hpp"
 
-namespace facerec {
+namespace facer {
 
 namespace {
 
 constexpr const char* kProtocolVersion = "2025-06-18";
-constexpr const char* kServerName = "facerec";
+constexpr const char* kServerName = "facer";
 constexpr const char* kServerVersion = "1.0.0";
 
 // ---------------------------------------------------------------------------
@@ -447,7 +447,7 @@ std::string handle_message(PipelinePool& pool, const std::string& msg, int max_p
 // stdio：每行一条 JSON-RPC 消息。stdout 是协议通道，**任何日志都必须走 stderr**。
 int serve_stdio(PipelinePool& pool, const McpOptions& opt, ResultCache& cache,
                 const Log& log) {
-    std::cerr << "facerec mcp: stdio transport, " << pool.size() << " worker(s), gallery "
+    std::cerr << "facer mcp: stdio transport, " << pool.size() << " worker(s), gallery "
               << pool.gallery_size() << " person(s)" << std::endl;
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -459,7 +459,7 @@ int serve_stdio(PipelinePool& pool, const McpOptions& opt, ResultCache& cache,
             std::cout << response << '\n' << std::flush;
         }
     }
-    std::cerr << "facerec mcp: stdin closed, exiting" << std::endl;
+    std::cerr << "facer mcp: stdin closed, exiting" << std::endl;
     return 0;
 }
 
@@ -475,7 +475,7 @@ int serve_http(PipelinePool& pool, const McpOptions& opt, ResultCache& cache,
     // 于是 --workers 只约束 pipeline 数、不约束并发（两个外壳行为分叉）。
     const int http_threads = opt.http_threads > 0 ? opt.http_threads : pool.size();
     svr.new_task_queue = [http_threads, &opt] {
-        return new facerec::TimedTaskQueue(http_threads,
+        return new facer::TimedTaskQueue(http_threads,
                                           static_cast<size_t>(opt.queue_max_pending));
     };
     svr.set_payload_max_length(static_cast<size_t>(opt.max_request_mb) * 1024 * 1024);
@@ -513,7 +513,7 @@ int serve_http(PipelinePool& pool, const McpOptions& opt, ResultCache& cache,
             "application/json; charset=utf-8");
     });
 
-    std::cerr << "facerec mcp: HTTP transport on http://" << opt.host << ":" << opt.port
+    std::cerr << "facer mcp: HTTP transport on http://" << opt.host << ":" << opt.port
               << "/mcp, " << pool.size() << " worker(s), gallery " << pool.gallery_size()
               << " person(s)" << std::endl;
     // 与 HTTP 外壳同一份停机/SIGPIPE 处理：两个入口的行为必须一致，否则修一个忘一个。
@@ -546,7 +546,7 @@ int run_mcp(const PipelineConfig& cfg, const McpOptions& opt) {
         !is_loopback_host(opt.host)) {
         std::cerr << "Refusing to listen on " << opt.host << " without authentication.\n"
                   << "  Either bind loopback (--host 127.0.0.1), or set auth.tokens_file.\n"
-                  << "  Create a token table:  ./main token --name admin --tokens-file "
+                  << "  Create a token table:  ./facer token --name admin --tokens-file "
                      "./tokens.txt" << std::endl;
         return -1;
     }
@@ -573,7 +573,7 @@ int run_mcp(const PipelineConfig& cfg, const McpOptions& opt) {
     if (access.log.enabled(thresh.too_permissive ? LogLevel::Warn : LogLevel::Info))
         access.log.event(thresh.too_permissive ? LogLevel::Warn : LogLevel::Info,
                          "threshold_check", thresh.fields);
-    // 人读的那一句也要输出：只有 log.event 字段时，在终端里跑 `./main mcp` 的人什么都
+    // 人读的那一句也要输出：只有 log.event 字段时，在终端里跑 `./facer mcp` 的人什么都
     // 看不见，而这句话是写成能直接拿去改配置用的。stdout 是协议通道，所以走 stderr。
     std::cerr << thresh.human << std::endl;
     {
@@ -593,4 +593,4 @@ int run_mcp(const PipelineConfig& cfg, const McpOptions& opt) {
                                                : serve_stdio(pool, opt, cache, access.log);
 }
 
-}  // namespace facerec
+}  // namespace facer

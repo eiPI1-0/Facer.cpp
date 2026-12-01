@@ -2,9 +2,9 @@
 
 #include <string>
 
-// 整个内核在一个命名空间里：`facerec::` 以上是库的边界，
+// 整个内核在一个命名空间里：`facer::` 以上是库的边界，
 // 也是 `api` 往上早就在用的那个名字（见 RFPLAN §6.1）。
-namespace facerec {
+namespace facer {
 
 PriorBox::PriorBox(const cv::Size& input_shape,
                    const cv::Size& output_shape) {
@@ -175,4 +175,4 @@ std::vector<Face> PriorBox::decode(const cv::Mat& loc,
     return dets;
 }
 
-}  // namespace facerec
+}  // namespace facer

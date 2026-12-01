@@ -7,9 +7,9 @@
 #include <algorithm>
 #include "core/face_def.hpp"
 
-// 整个内核在一个命名空间里：`facerec::` 以上是库的边界，
+// 整个内核在一个命名空间里：`facer::` 以上是库的边界，
 // 也是 `api` 往上早就在用的那个名字（见 RFPLAN §6.1）。
-namespace facerec {
+namespace facer {
 
 class PriorBox {
 private:
@@ -40,6 +40,6 @@ public:
 };
 
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif

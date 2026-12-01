@@ -10,7 +10,7 @@
 
 #include "app/api.hpp"
 
-namespace facerec {
+namespace facer {
 
 // 识别结果缓存：键 = 图像字节的 sha256 + 影响结果的请求参数 + 进程指纹。
 //
@@ -67,6 +67,6 @@ private:
     mutable std::atomic<uint64_t> misses_{0};
 };
 
-}  // namespace facerec
+}  // namespace facer
 
 #endif  // FACERECOGNITION_RESULT_CACHE_HPP

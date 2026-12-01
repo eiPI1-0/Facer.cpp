@@ -8,9 +8,9 @@
 #include <string>
 #include <vector>
 
-// 整个内核在一个命名空间里：`facerec::` 以上是库的边界，
+// 整个内核在一个命名空间里：`facer::` 以上是库的边界，
 // 也是 `api` 往上早就在用的那个名字（见 RFPLAN §6.1）。
-namespace facerec {
+namespace facer {
 
 namespace {
 
@@ -195,5 +195,5 @@ std::unique_ptr<DetectorHead> make_detector_head(const std::vector<cv::String>& 
              ", or per-level cls_<s>/obj_<s>/bbox_<s>/kps_<s>; the model exposes:" + names);
 }
 
-}  // namespace facerec
+}  // namespace facer
 

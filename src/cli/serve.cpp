@@ -11,14 +11,14 @@
 #include <string>
 #include <vector>
 
-// .cpp 里用 using-directive（头文件里绝不）：内核在 `facerec::`，见 RFPLAN §6.1。
-using namespace facerec;
+// .cpp 里用 using-directive（头文件里绝不）：内核在 `facer::`，见 RFPLAN §6.1。
+using namespace facer;
 
 using namespace cli;   // 实现文件内引入，不污染任何头文件
 
 int cmd_serve(int argc, char* argv[]) {
     ConfigArgs cfg_args;
-    facerec::ServerOptions opt;
+    facer::ServerOptions opt;
     bool show_help = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -74,7 +74,7 @@ int cmd_serve(int argc, char* argv[]) {
     }
 
     if (show_help) {
-        std::cout << "Usage: facerec serve [--host 127.0.0.1] [--port 8080] [--workers N]\n"
+        std::cout << "Usage: facer serve [--host 127.0.0.1] [--port 8080] [--workers N]\n"
                   << "                     [--cv-threads 1] [--max-request-mb 32] [--cache-entries 256]\n"
                   << "                     [--reuseport] [--quiet] [--queue-timeout-ms 5000]\n"
                   << "                     [--http-threads N] [--queue-max-pending 0]\n"
@@ -100,7 +100,7 @@ int cmd_serve(int argc, char* argv[]) {
     if (!check_assets(cfg)) return -1;
 
     try {
-        return facerec::run_server(cfg, opt);
+        return facer::run_server(cfg, opt);
     } catch (const cv::Exception& e) {
         std::cerr << "Fatal: " << e.what() << std::endl;
         return -1;
