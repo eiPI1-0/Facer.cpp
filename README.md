@@ -1,58 +1,240 @@
-# FaceRecognition — a lightweight, high-concurrency face recognition server in C++
+<div align="center">
 
-**Lightweight. High concurrency. Accurate at a stated operating point. MCP-native.** All on CPU,
-with one dependency (OpenCV's `dnn`) — no dlib, no ncnn, no TensorFlow / PyTorch / ONNX Runtime.
+<h1>FaceRecognition</h1>
 
-| | Measured on this machine (16-core x86_64, CPU only, OpenCV 4.13.0, `-O3`) |
+<p><b>Real-time face detection + recognition in C++17, on the CPU you already have.</b><br>
+One dependency (<code>opencv_dnn</code>) · no dlib · no TensorFlow · no ONNX Runtime · no Python at runtime · no GPU.</p>
+
+<p>
+<a href="https://github.com/eiPI1-0/FaceRecognition/actions/workflows/ci.yml"><img src="https://github.com/eiPI1-0/FaceRecognition/actions/workflows/ci.yml/badge.svg" alt="build: ubuntu-24.04, ctest"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache 2.0"></a>
+<img src="https://img.shields.io/badge/C%2B%2B-17-00599C.svg" alt="C++17">
+<img src="https://img.shields.io/badge/OpenCV-4.x%20%C2%B7%20dnn-5C3EE8.svg" alt="OpenCV 4.x dnn">
+<img src="https://img.shields.io/badge/dependencies-1%20%28OpenCV%29-brightgreen.svg" alt="One dependency">
+<img src="https://img.shields.io/badge/ctest-5%20targets%20%C2%B7%200.7%20s-success.svg" alt="5 ctest targets">
+<a href="https://github.com/eiPI1-0/FaceRecognition/stargazers"><img src="https://img.shields.io/github/stars/eiPI1-0/FaceRecognition?style=social" alt="Stars"></a>
+</p>
+
+<img src="docs/assets/demo.jpg" width="820" alt="The demo window: two faces boxed in green with 5-point landmarks and the labels alice and bob">
+
+<p><sub>Real output of <code>./main demo</code> on a still frame: boxes, 5-point landmarks and identity labels,
+all drawn by this repository's own code. The gallery was built from two public-domain NASA portraits
+<sup>(<a href="https://commons.wikimedia.org/wiki/File:Official_portrait_of_NASA_astronaut_Jessica_Meir_wearing_a_spacesuit_(jsc2025e078605_alt).jpg">1</a>,
+<a href="https://commons.wikimedia.org/wiki/File:NASA_Administrator_Bill_Nelson_Official_Portrait_(NHQ202105170001).jpg">2</a>)</sup>,
+enrolled as <code>alice</code> and <code>bob</code>.</sub></p>
+
+</div>
+
+| code | footprint | latency | throughput | false accepts |
+|---|---|---|---|---|
+| **8.7k** lines of C++17, 55 files | **8.1 MiB** of weights, 112 MB RSS | **5.7 ms** per face | **135 req/s** (p50 74 ms, 4 workers) | **1.3%** at 610 people |
+
+Detect → align → embed → track → match, plus an HTTP service and a JSON-RPC/MCP server — all
+written here, all measured here, all on CPU.
+
+---
+
+## The one number this project exists to get right
+
+There are a thousand face-recognition demos on GitHub. Nearly all of them stop at *"here is a
+cosine similarity"* — a **1:1** number — and then ship a threshold picked from a picture of one
+author's face. The thing you actually deploy is **1:N**: score the query against everybody and
+take the maximum. The two differ by two orders of magnitude, and the failure is silent.
+
+Measured on LFW (deepfunneled), held-out photos, through the production code path in this repo:
+
+| per-pair threshold | 1:1 false accepts | 1:N false accepts, 610 people |
+|---|---|---|
+| `0.20` — the default this project used to ship | 1.3% | **99.7% of strangers matched somebody** |
+| **`0.45` — the default now** | 1.9e-5 | **1.3%** |
+
+A false accept raises no error, returns no 503 and adds no latency spike. **It looks exactly like
+success.** So this repository treats the operating point as part of the product:
+
+- `./main evaluate <dataset>` measures FAR/FRR at **both** 1:1 and 1:N on photos the gallery never
+  saw, and prints `unreachable` instead of a confident number below its own measurement resolution.
+- `serve` and `mcp` estimate what the configured threshold does **to the gallery they just loaded**,
+  warn in the startup log when it is too loose, and answer the same numbers at `/readyz` — with
+  `null` (plus the gallery's certifiable floor) when the tail is unmeasurable, never a comforting
+  `0.0`.
+- Everything else in the repo holds itself to that standard: each claim below names the test,
+  startup check or endpoint that keeps it true.
+
+The accuracy belongs to the models. What this repository adds is that the number is **real**.
+
+---
+
+## Quick start
+
+**Requirements:** OpenCV 4.x with the `dnn` module, a C++17 compiler, CMake ≥ 3.10. That's it.
+Tested on openSUSE Leap 16.0 with OpenCV 4.13.0, g++ 15.3, CMake 3.31.7.
+
+```sh
+# 1 — dependencies (pick one)
+sudo zypper install opencv-devel  # openSUSE
+sudo apt install libopencv-dev    # Debian / Ubuntu
+sudo dnf install opencv-devel     # Fedora
+sudo pacman -S opencv             # Arch
+
+# 2 — build
+git clone https://github.com/eiPI1-0/FaceRecognition
+cd FaceRecognition && mkdir -p build && cd build && cmake .. && make
+
+# 3 — assets (gitignored: weights and photos are not redistributed here)
+cd .. && ./scripts/get_models.sh  # pinned YuNet detector, sha256-verified → build/models/
+mkdir -p build/data/your_name     # one folder per person, any number of photos
+# ... drop a MobileFaceNet .onnx at build/models/mobilefacenet.onnx (contract: docs/models.md)
+
+# 4 — run
+cd build && ./main identify --image data/your_name/*.jpg
+```
+
+The detector is fetched for you. The **embedder and your photo set are not** — this repository
+does not redistribute weights or faces. The embedder contract (112×112 input, 512-d output,
+ArcFace-style alignment) and where a model swap silently changes results: [docs/models.md](docs/models.md).
+A missing, zero-byte or Git-LFS-pointer weight is caught before the ONNX importer runs, with a
+pasteable hint about the working directory.
+
+No display? `identify`, `serve` and `mcp` are headless. The window (`demo`) is the only GUI path.
+
+---
+
+## What you get
+
+Nine commands, one binary.
+
+| command | what it does |
 |---|---|
-| **Lightweight** | **1.3 MiB** of our own code, **8.1 MiB** of weights (YuNet 0.33 + MobileFaceNet 7.8), **5.7 ms** for one face in one frame (detect 0.93 + align/embed 4.47 + letterbox 0.27), **112 MB** RSS at 4 workers. No GPU, no model runtime, no Python at runtime. The *linked* closure is OpenCV's, not ours: 298 shared objects on this distro, almost all of them FFmpeg/GStreamer I/O that a `core`/`imgproc`/`dnn`-only OpenCV build does not pull in. |
-| **High concurrency** | p50 **74 ms** at 4 workers (≈135 req/s), ≈193 req/s at 8, and **1347 req/s** on repeated requests through the SHA-256 result cache. One pipeline per worker *is* the backpressure: overload answers `503 + Retry-After` inside a single end-to-end budget instead of queueing without bound. |
-| **Accurate, at an operating point you choose** | **1.3%** false accepts against a 610-person gallery at `recognize.thresh = 0.45` (at the previous default `0.2`: **99.7%** — the reason it changed), 3.0% at 1680 identities; 1:1 EER at threshold ≈ 0.18 / rate ≈ 4.1%. Held-out photos, the production code path. |
-| **MCP-native** | `./main mcp` serves JSON-RPC 2.0 tools over stdio or HTTP — four read-only tools with JSON Schemas, in-process so a tool call costs one forward pass rather than a cold model load. Enrollment is deliberately **not** exposed to a prompt-injectable caller. |
+| `./main identify --image <path>` | one image in, JSON on stdout, logs on stderr |
+| `./main enroll --name <person> [--yes] <photo>…` | validate the photos first, then add the person |
+| `./main serve [--port P] [--workers N]` | HTTP service |
+| `./main mcp [--transport stdio\|http]` | MCP tools for LLM clients |
+| `./main token --name <id>` | issue a bearer credential, shown once |
+| `./main compare <img-a> <img-b>` | cosine between two images' faces |
+| `./main verify <img> --name <person>` | exit 1 = "no", 2 = "cannot answer" |
+| `./main evaluate <dataset>` | FAR/FRR at 1:1 and 1:N, on held-out photos |
+| `./main demo <source>` | the interactive window |
 
-The accuracy belongs to the models. What this repository adds is that the number is **real**:
-5-point similarity alignment onto the ArcFace template, letterboxed preprocessing shared by
-registration and inference, and a threshold picked from held-out photos rather than from a 1:1
-separability harness (the two differ by two orders of magnitude at 1:N). Every figure above names
-its dataset, its gallery size and its threshold, and every property below is backed by a build
-target, a startup check or an endpoint — not by prose.
+`./main 0` still means `./main demo 0`, so old invocations keep working. `--help` on any command
+prints its full flag list.
+
+### `identify` — stdout is JSON, nothing else
 
 ```
-camera frame ──▶ YuNet detector ──▶ 5-point similarity alignment ──▶ MobileFaceNet
-                   (160×120)              (112×112 crop)                (512-d embedding)
-                                                  │
-              tracker (two-gate association, stable IDs, gap filling)
-                                                  │
-                                    cosine similarity vs. per-person fused feature
+$ ./main identify --image data/alice/meir.jpg
+{"status":"ok","source":"data/alice/meir.jpg","image_size":[960,1200],"detector_input":[160,120],
+ "timing_ms":{"detect":2.10,"embed":11.98,"total":14.08},
+ "model":{"detector_model":"models/yunet_120x160.onnx","embedder_model":"models/mobilefacenet.onnx",
+          "gallery_size":2},
+ "faces":[{"index":0,"bbox":[432.3,202.0,147.1,165.8],"det_score":0.9999,"aligned":true,
+           "matched":{"person_id":"alice","score":1.0},
+           "top_k":[{"person_id":"alice","score":1.0}]}]}
 ```
 
-Prior-box decoding, NMS, alignment, the tracker, the matcher, the HTTP server and the MCP server
-are all written here: **55 files / 8.7k lines of C++17**, and every layer boundary is also a
+Exit status 0 also covers *"no face"* (`"faces": []`) and *"face found but unknown"*
+(`"matched": null`) — those are answers, not failures. `bbox` and landmarks come back in
+**original-image pixels**, not the detector's 160×120 space. `verify` is the exception: it is an
+authentication decision, so "no" exits non-zero. Contracts: [docs/interfaces.md](docs/interfaces.md).
+
+### `serve` — HTTP, and overload that says so
+
+```sh
+./main serve --port 8080 --workers 8
+curl -X POST --data-binary @photo.jpg -H 'Content-Type: image/jpeg' localhost:8080/v1/identify
+```
+
+| endpoint | |
+|---|---|
+| `POST /v1/identify` | raw image body **or** JSON with `top_k` / `min_score` / `include` / per-request detector size |
+| `POST /v1/embed` · `POST /v1/compare` | 512-d embedding · cosine between two images |
+| `GET /v1/people` | enrolled ids — never embeddings or photos |
+| `GET /healthz` · `GET /readyz` · `GET /metrics` | probes and Prometheus text; `/readyz` carries the cache and the gallery's threshold estimate |
+
+**One pipeline per worker is both the concurrency model and the backpressure.** Past capacity, one
+end-to-end budget answers `503 + Retry-After` instead of queueing without bound — measured: an
+open-loop 140 req/s against a 98 req/s service keeps p50 flat at ~161 ms with shedding, and grows
+232 → 2338 ms without it, at the *same* throughput. Health probes are exempt. And a non-loopback
+`--host` with an empty token table **refuses to start**, so `0.0.0.0` cannot be a silent open door.
+Endpoints, cache, auth, audit, `/metrics`, `deploy/`: [docs/serving.md](docs/serving.md).
+
+### `mcp` — four read-only tools an LLM can call
+
+| tool | returns |
+|---|---|
+| `identify_faces` | per-face bbox, `matched` or `null`, ranked candidates |
+| `compare_faces` | cosine of the most confident face in each image |
+| `list_people` | enrolled person ids |
+| `get_face_crop` | aligned 112×112 PNG |
+
+In-process, so a tool call costs one forward pass instead of a cold model load. **Enrollment is
+deliberately not a tool** — writing a biometric template is not retractable, so it must not be
+reachable from a prompt-injectable caller (`tools/call enroll_person` → `-32602 unknown tool`).
+The tool description the model actually reads defines `"matched": null` as *unknown*.
+[docs/mcp.md](docs/mcp.md).
+
+### `enroll` — local only, validated before it writes
+
+```sh
+./main enroll --name alice --dry-run a.jpg b.jpg   # validate, write nothing (the default)
+./main enroll --name alice --yes a.jpg b.jpg       # copy the usable photos into data/alice/
+```
+
+Only photos containing a usable face are copied, an existing file is never clobbered, and
+`--name` is restricted to one safe path component. Neither `serve` nor `mcp` can enroll.
+
+---
+
+## How it works
+
+```
+camera / file ─▶ YuNet detector ─▶ 5-point similarity alignment ─▶ MobileFaceNet ─▶ 512-d
+                  (160×120)            (onto the ArcFace 112×112 template)          embedding
+                                            │
+              FaceTracker: two-gate association, stable ids, gap filling (predicted, never embedded)
+                                            │
+                     cosine similarity against a per-person fused feature from data/<person>/
+```
+
+Prior-box decoding, NMS, the alignment transform, the tracker, the matcher, the HTTP server, the
+MCP server and the JSON/base64/sha256 helpers are all in this repository. Each layer is also a
 CMake target — the build graph is the architecture, not a description of it.
 
-## Properties, and what enforces each one
+A few decisions here were **paid for**: they cost a measurement that said the obvious answer is
+wrong.
 
-| Property | Enforced by |
-|---|---|
-| A `matched` answer is a statement about **your** gallery, not a bare cosine. At startup, `serve`/`mcp` compute what the configured threshold does to *the gallery they loaded* and log a warning when it is too loose; `/readyz` answers the same numbers. | `check_recognize_threshold` and **one** shared encoder (`recognize_audit_fields`, `src/app/api.cpp`) feeding the startup audit line and `/readyz` — where an unmeasurable tail is `null` with the gallery's certifiable floor next to it, never a bare `0` |
-| Accuracy claims come from photos the gallery never saw. | `./main evaluate <dataset>` (first N photos enrolled, next M held out); the report's own figures are asserted in `tests/evaluation.cpp` |
-| A `nan` score or a phantom box cannot reach a client, even though the pinned YuNet export computes 6 of its 1076 anchors unreliably. | two load-bearing gates in `PriorBox::decode` (a score gate written so NaN *fails* it; a geometry gate, because `iou_score` is clamped and garbage confidence can forge 0.99) — mutation-tested in `tests/decode_gates.cpp` |
-| Overload returns `503 + Retry-After` inside **one** end-to-end budget; it never queues without bound, and health probes are never shed. | one admission budget applied at both waiting points (`src/serve/admission.hpp`, `timed_queue.hpp`), accounting asserted in `tests/admission.cpp` |
-| Predicted boxes are drawn but never recognized: a face the detector did not see this frame cannot acquire a label from an embedding of a guess. | `TrackView::measured` contract; labels cached per track id and overwritten — including "no match" — on every measured frame |
-| The architecture cannot quietly rot back into a tangle. | the `layers` ctest target (`scripts/check_layers.py`) fails on an upward include, on an unqualified project include, or on a `src/**/*.cpp` missing from `CMakeLists.txt`, quoting the offending line |
-| A prompt-injectable caller cannot enroll a biometric template. | MCP exposes four read-only tools; `tools/call enroll_person` answers `-32602 unknown tool` (`src/serve/mcp.cpp`) |
-| Credentials on disk are useless to anyone who reads them. | tokens stored only as SHA-256, compared in constant time, issued from a 32-byte CSPRNG; binding to a non-loopback address with an empty token table **refuses to start** (`src/serve/auth.{hpp,cpp}`, `./main token`) |
-| The audit trail never contains biometrics. | request audit lines carry `method`/`path`/`status`/`ms`/`caller`/`bytes` — never image bytes, embeddings or names — and a `401` is audited even under `--quiet`, with peer and whether a token was presented |
-| Every tunable is declared exactly once. | the `knobs()` table (`src/app/config.cpp`) generates the file parser, `--set`, range validation, `--dump-config` and `config.example.yml`. A key it does not recognize is reported with a nearest-name suggestion — silently ignored in a config file, a hard stop from `--set` |
+- **Align, don't crop.** A least-squares similarity transform onto the ArcFace template, with the
+  landmark pairing chosen by lowest fit residual. Correct pairing fits at 3–5 px RMS; every wrong
+  pairing lands at 16–23 px.
+- **Letterbox, don't stretch.** Stretching a non-4:3 frame into the detector's canvas distorts faces:
+  within-identity cosine 0.805 → 0.845, separation margin 0.824 → 0.874 once fixed; a two-person
+  composite matches 0.959/0.843 instead of 0.586/0.696. Interpolation was not the cause
+  (`INTER_AREA` alone: 0.800); the aspect ratio was.
+- **Two association gates, not one.** A single IoU gate cannot keep a face together at the frame
+  edge: adjacent-frame IoU between the whole-face box and the visible-part box measures **0.37**.
+  With a 0.45 IoU-only gate one face became two permanent tracks. The centre-displacement gate is
+  load-bearing, and a third `dedup()` pass makes "≤1 track per face" a hard property.
+- **Detection is cheap; embedding is not.** 0.93 ms vs 4.47 ms per face. So detection runs every
+  frame (`detect_every: 1`) and "optimizing" it away buys almost nothing while the box error grows
+  from ~6 px to ~18 px.
+- **Predicted boxes are drawn but never recognized.** `TrackView::measured` is a contract: the
+  landmarks of an extrapolated face are last-measured + v·age — fine to draw, garbage to embed,
+  and the garbage embedding *looks* perfectly normal.
+- **Two gates in `PriorBox::decode` are load-bearing.** The pinned YuNet export computes 6 of its
+  1076 anchors unreliably, so the score gate is written `!(score >= ignore)` — NaN *fails* it — and
+  a geometry gate rejects degenerate boxes, because `iou_score` is clamped and garbage confidence
+  can forge a 0.99.
+
+The traps that cost the most debugging time (`cv::Size{width,height}` order, detector-space
+coordinates, `copyMakeBorder` on a submatrix, the cosine contract): [docs/architecture.md](docs/architecture.md).
 
 ---
 
 ## Numbers
 
-This machine: 16-core x86_64, CPU only, OpenCV 4.13.0, `-O3`. Every figure is reproducible with
-the commands in this file; none of them is a benchmark I ran once and forgot.
+This machine: 16-core x86_64, CPU only, OpenCV 4.13.0, `-O3`. Every figure is reproducible with the
+commands in this file and in `docs/`.
 
-| Pipeline cost (per frame / per face) | measured |
+| pipeline cost | measured |
 |---|---|
 | detect (YuNet, 160×120) | **0.93 ms** |
 | embed, per face | **4.47 ms** |
@@ -62,236 +244,121 @@ the commands in this file; none of them is a benchmark I ran once and forgot.
 |---|---|
 | 4 workers | p50 **74 ms**, ≈135 req/s |
 | 8 workers | p50 100 ms, ≈193 req/s — past here the CPU is the wall |
-| identical requests, result cache on | 205 → **1347 req/s** |
+| identical requests, SHA-256 result cache on | 205 → **1347 req/s** |
 
-| Recognition quality (LFW deepfunneled, through the production path, held-out photos) | measured |
+| recognition quality (LFW deepfunneled, held-out photos, production path) | measured |
 |---|---|
-| false accepts at the default `recognize.thresh = 0.45` | **1.3%** against 610 people, 3.0% against 1680 |
-| the same at the old default `0.2` | **99.7%** against 610 people — the reason 0.45 is the default |
+| false accepts at `recognize.thresh: 0.45` | **1.3%** against 610 people, **3.0%** against 1680 |
+| the same at the old default `0.20` | **99.7%** against 610 people, 100% against 1680 |
 | 1:1 EER | threshold ≈ 0.18, rate ≈ 4.1% |
 
-| Build & checks | measured |
+| build & checks | measured |
 |---|---|
 | clean build, `-j16` | **23 s** |
-| `ctest` (5 targets) | **0.7 s**, needs no model weights |
+| `ctest` (5 targets) | **0.7 s** — and no model weights needed |
 | recompile after editing one subcommand | 1.4 – 1.9 s |
 
+**Prove them yourself** (three commands, no camera):
+
+```sh
+cd build && ctest --output-on-failure        # gates, tracker, admission, evaluation, layers
+
+./main serve --port 8080 --workers 4 &       # both from build/
+python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive load: qps, p50/p90/p99
+
+./main evaluate /path/to/dataset --gallery-photos 2 --probe-photos 2 --workers 8
+```
+
+The 1:1 vs 1:N arithmetic, both LFW runs, and why a 1:1 number (EER, or any augmentation harness)
+must never pick a threshold that a 1:N shell applies: [docs/evaluation.md](docs/evaluation.md).
+
 ---
 
-## What this project deliberately does not do
+## Engineering, with the receipts
 
-- **No TLS and no reverse proxy inside the binary.** `serve` binds `127.0.0.1` by default; terminate TLS in front of it. A single-binary "HTTPS server" is how certificate handling quietly becomes someone's problem.
-- **No CUDA / OpenVINO promise.** The tokens exist and the code path is there, but they need an OpenCV build with those plugins; the OpenCV this project is developed against has neither. CPU is the tested default.
-- **No encryption at rest for templates.** `paths.gallery_index` is plaintext 512-d templates plus names, created `0600`; the mitigation is the file mode and the flag that turns the cache off, not a security claim. Stated in [Limitations](#limitations) rather than hidden.
-- **No enrollment over a network transport.** `enroll` is a local command; the MCP server omits it on purpose, because writing a biometric template is not retractable.
-- **No accuracy claim beyond what is measured here.** `data/` holds two identities — a regression signal, not a benchmark — and the augmentation harness measures 1:1 separability, so it is never used to pick a threshold that a 1:N shell applies.
-- **No CI runner, no linter, no formatter config.** Verification is `make && ctest` plus the hand-run recipes written out in this file, with their numbers, so a reviewer can repeat them instead of trusting them.
+The interesting part of a recognizer is not the happy path — it is what it refuses to do quietly.
+Each row is a property, and the thing that keeps it true.
 
----
-
-## Documentation
-
-The front of this file is the pitch and the evidence. Each deep dive lives in `docs/` and is
-written to the same standard: every claim names the measurement behind it.
-
-| | |
+| property | enforced by |
 |---|---|
-| [docs/interfaces.md](docs/interfaces.md) | `identify` · `compare` · `verify` · `demo` — flags, the exit-code contracts, why `verify` exits non-zero on "no" |
-| [docs/serving.md](docs/serving.md) | `serve` — endpoints, request-level detector size, the SHA-256 result cache, one capacity budget and what shedding buys (measured), auth, audit, `/metrics`, `deploy/` |
-| [docs/mcp.md](docs/mcp.md) | the four MCP tools and their schemas, and why enrollment is deliberately not one |
-| [docs/models.md](docs/models.md) | the two pinned ONNX exports (sha256, upstream commit), what a model swap can silently change, the two YuNet heads measured against each other |
-| [docs/configuration.md](docs/configuration.md) | precedence, the flat file format, how bad input is handled, `paths.root`, registration semantics, the gallery index, the full knobs table |
-| [docs/evaluation.md](docs/evaluation.md) | the 1:1 vs 1:N arithmetic, two LFW runs over disjoint identities, `unreachable` vs measurement resolution, how the startup self-check estimates FAR |
-| [docs/architecture.md](docs/architecture.md) | the layer chain and the namespace rule, the traps that cost real debugging time, how a change is validated (with the harness numbers) |
-| [docs/limitations.md](docs/limitations.md) | the complete list, including the pinned detector export's unreliable last level and how `PriorBox::decode` contains it |
-
----
-
-## Quick start
-
-### Requirements
-
-| | |
-|---|---|
-| OpenCV | 4.x, built with the `dnn` module (developed and tested against **4.13.0**) |
-| Compiler | C++17 (g++ 15 used here; clang++ should work) |
-| Build | CMake ≥ 3.10, Make |
-| Hardware | Any x86_64 or Arm board. Runs on CPU with no accelerator. |
-
-Verified build + run environment: **openSUSE Leap 16.0**, OpenCV 4.13.0 (system
-`opencv4` devel package), g++ 15.3.0, CMake 3.31.7.
-
-> The **CUDA / OpenVINO** tokens below require an OpenCV build that includes those
-> plugins. A distro `opencv` package usually does not. Plain CPU is the default and
-> always works.
-
----
-
-### Build
-
-```sh
-git clone https://github.com/eiPI1-0/FaceRecognition
-cd FaceRecognition && mkdir -p build && cd build
-cmake .. && make          # produces ./main
-```
-
----
-
-**The weights and the enrollment set are not in this repository** (both gitignored), so a fresh
-clone compiles and then loads nothing:
-
-```sh
-./scripts/get_models.sh                       # the pinned YuNet export, sha256-checked → build/models/
-# put photos under build/data/<person>/ — one folder per person, any number of photos
-cd build && ./main identify --image data/BruceLi/*.jpeg
-```
-
-A missing, zero-byte or Git-LFS-pointer weight is caught before the ONNX importer runs, with a
-pasteable hint about the working directory. Pins, hashes and what a swap may change:
-[docs/models.md](docs/models.md).
-
----
-
-## The interfaces
-
-Six commands, one binary — `demo` is the original interactive window, the rest are for scripts,
-services and LLM tool calls.
-
-```sh
-./main identify --image <path> [options]                     # one image in, JSON out
-./main enroll   --name <person> [--dry-run|--yes] <photo>…   # add a person, validated first
-./main serve    [--host H] [--port P] [--workers N]          # HTTP service
-./main mcp      [--transport stdio|http] [--port P]          # MCP tools for LLM clients
-./main compare  <img-a> <img-b>                              # cosine between two images' faces
-./main verify   <img> --name <person>                        # is this image this person?
-./main evaluate <dataset> [--gallery-photos N] [--probe-photos N]
-                                                           # FAR/FRR + EER at 1:1 and 1:N
-./main demo     <source> [cpu|cuda|openvino] [batch|nobatch] # the interactive window
-```
-
-`./main <source>` without a command is still treated as `./main demo <source>`, so older
-invocations keep working.
-
-### identify — JSON in, JSON out
-
-```sh
-./main identify --image photo.jpg --top-k 3 --include landmarks,crops
-```
-
-```json
-{"status":"ok","source":"photo.jpg","image_size":[640,607],"detector_input":[160,120],
- "timing_ms":{"detect":1.03,"embed":5.22,"total":6.25},
- "faces":[{"index":0,"bbox":[299.1,71.8,111.3,126.5],"det_score":1.0,"aligned":true,
-           "matched":{"person_id":"BruceLi","score":1.0},
-           "top_k":[{"person_id":"BruceLi","score":1.0},{"person_id":"personB","score":0.0226}]}]}
-```
-
-stdout is **only** JSON (logs go to stderr), and exit status 0 also covers *"no face"*
-(`"faces": []`) and *"face found but unknown"* (`"matched": null`) — those are answers, not
-failures. `bbox` and `landmarks` come back in **original-image pixels**, not the detector's
-160×120 space.
-
-### serve — HTTP
-
-```sh
-./main serve --port 8080 --workers 8
-curl -X POST --data-binary @photo.jpg -H 'Content-Type: image/jpeg' localhost:8080/v1/identify
-```
-
-| | |
-|---|---|
-| `POST /v1/identify` | raw image body or JSON with `top_k` / `min_score` / `include` / per-request `detector_input` |
-| `POST /v1/embed` · `POST /v1/compare` | 512-d embedding · cosine between two images |
-| `GET /v1/people` | enrolled ids — never embeddings or photos |
-| `GET /healthz` · `/readyz` · `/metrics` | probes and Prometheus text; `/readyz` also reports the cache and the gallery's threshold estimate |
-
-Two facts belong up here: **one `Pipeline` per worker is both the concurrency model and the
-backpressure** (past that, one end-to-end capacity budget returns `503 + Retry-After`), and **a
-non-loopback `--host` with no token table refuses to start** — binding `0.0.0.0` cannot be a silent
-open door. Endpoints, cache, auth, audit, metrics, `deploy/`: [docs/serving.md](docs/serving.md).
-
-### mcp — four tools an LLM can call
-
-| Tool | Returns |
-|---|---|
-| `identify_faces` | per-face bbox, `matched` or `null`, ranked candidates |
-| `compare_faces` | cosine of the most confident face in each image |
-| `list_people` | enrolled person ids |
-| `get_face_crop` | aligned 112×112 PNG |
-
-**Enrollment is deliberately not a tool**: writing a biometric template is not retractable, so it
-must not be reachable from a prompt-injectable caller (`tools/call enroll_person` → `-32602`).
-The tool description the model actually reads states that `"matched": null` means *unknown*.
-[docs/mcp.md](docs/mcp.md).
-
-### enroll — local only, and validated before it writes
-
-```sh
-./main enroll --name BruceLi --dry-run a.jpg b.jpg   # validate, write nothing (the default)
-./main enroll --name BruceLi --yes a.jpg b.jpg       # copy the usable photos into data/BruceLi/
-```
-
-Only photos containing a usable face are copied, an existing file is never clobbered (`_1` suffix),
-and `--name` is restricted to one safe path component. **Enrollment has no network transport** —
-neither `serve` nor `mcp` can do it — because writing a biometric template is the irreversible act.
-
-### compare / verify / demo
-
-```sh
-./main compare a.jpg b.jpg      # {"cosine":0.022648,…} — bit-identical to /v1/compare and to MCP
-./main verify x.jpg --name BruceLi && echo present || echo absent   # exit 1 = "no", 2 = "cannot answer"
-./main demo 0                   # the interactive window on camera 0 (needs a display)
-```
-
-`verify` is an authentication-style decision, so it **exits non-zero when the answer is no** —
-unlike `identify`, which exits 0 even with no face. The full exit-code contract, and why the
-face each image contributes is the *most confident* detection rather than the largest:
-[docs/interfaces.md](docs/interfaces.md).
+| A `matched` answer is a statement about **your** gallery, not a bare cosine: the threshold's effect on *the gallery that was loaded* is computed at startup, warned about in the log, and answered at `/readyz` | `check_recognize_threshold` + **one** shared encoder (`recognize_audit_fields`, `src/app/api.cpp`) feeding the startup audit line and `/readyz`, where an unmeasurable tail is `null` with the certifiable floor beside it |
+| Accuracy claims come from photos the gallery never saw | `./main evaluate <dataset>`; the report's own figures are asserted in `tests/evaluation.cpp` |
+| A `nan` score or a phantom box cannot reach a client, even though the pinned detector computes 6 of its 1076 anchors unreliably | two load-bearing gates in `PriorBox::decode`; mutation-tested in `tests/decode_gates.cpp` |
+| Overload returns `503 + Retry-After` inside **one** end-to-end budget and never queues without bound; probes are never shed | one admission budget at both waiting points (`src/serve/admission.hpp`, `timed_queue.hpp`); accounting asserted in `tests/admission.cpp` |
+| A face the detector did not see this frame cannot acquire a label | `TrackView::measured` contract; labels cached per track id and overwritten — including "no match" — on every measured frame |
+| A prompt-injectable caller cannot enroll a biometric template | MCP exposes four read-only tools; `tools/call enroll_person` → `-32602` |
+| Credentials on disk are useless to whoever reads them | tokens stored only as SHA-256, compared in constant time, issued from a 32-byte CSPRNG; non-loopback bind with an empty token table refuses to start (`./main token`) |
+| The audit trail never contains biometrics | request lines carry `method`/`path`/`status`/`ms`/`caller`/`bytes` — never image bytes, embeddings or names; a `401` is audited even under `--quiet` |
+| Every tunable is declared exactly once | the `knobs()` table generates the file parser, `--set`, range validation, `--dump-config` and `config.example.yml`; unknown key = warning + nearest-name suggestion in a file, hard stop from `--set` |
+| The architecture cannot quietly rot back into a tangle | the `layers` ctest target fails the build on an upward include, an unqualified project include, or a `.cpp` missing from `CMakeLists.txt` |
 
 ---
 
 ## Configuration, in one screen
 
-Precedence is **built-in defaults < `--config` file < command line**, and one table (`knobs()` in
-`src/app/config.cpp`) declares every key — the file parser, `--set`, range validation,
-`--dump-config` and `config.example.yml` are all generated from it, so they cannot drift.
-`./main --dump-config` prints the whole table with defaults and comments.
+Precedence is **built-in defaults < `--config` file < command line**, and `./main --dump-config`
+prints the whole table with defaults and comments.
 
 | key | default | why you would touch it |
 |---|---|---|
-| `recognize.thresh` | `0.45` | the match threshold — a gallery-sized number, see the next section |
-| `detector.input_w/h` | `160×120` | larger buys *recall* on small or distant faces, roughly quadratically in cost |
+| `recognize.thresh` | `0.45` | the match threshold — a **gallery-sized** number, see above |
+| `detector.input_w/h` | `160×120` | larger buys recall on small or distant faces, roughly quadratically in cost |
 | `detector.conf_thresh` / `nms_thresh` | `0.6` / `0.3` | detection sensitivity and box suppression |
-| `tracker.iou` / `dist_ratio` | `0.30` / `0.60` | the two association gates — IoU alone splits a face at the frame edge (measured adjacent-frame IoU 0.37) |
+| `tracker.iou` / `dist_ratio` | `0.30` / `0.60` | the two association gates |
 | `tracker.detect_every` / `max_lost` / `min_hits` | `1` / `5` / `2` | detection cadence and track lifecycle |
 | `align.border` | `constant` | how the alignment window is filled for edge-clipped faces |
 | `display.rfactor` | `6` | display canvas = detector input × 6 (the letterbox target) |
 | `log.sink` / `log.level` | `stderr` / `warn` | audit lines ignore the level; only `sink: off` silences them |
 | `paths.root` / `data_dir` / `gallery_index` | cwd / `./data/` / `./gallery.idx` | asset resolution and the persistent feature index |
 
-Bad input is handled loudly: out-of-range or wrong-typed values stop the run naming `file:line`
-and the allowed range; an unknown key in a file warns with the nearest valid key, and after `--set`
-it is a hard stop. [docs/configuration.md](docs/configuration.md).
+Bad input is loud: out-of-range or wrong-typed values stop the run naming `file:line` and the allowed
+range. [docs/configuration.md](docs/configuration.md).
 
 ---
 
-## What the threshold actually means
+## Honest about the edges
 
-`identify` scores the query against **every** enrolled person and keeps the maximum, so the
-false-accept rate is a property of the gallery, not of the pair: `1 − (1−p)^(N−1)`.
+- **No TLS and no reverse proxy inside the binary.** `serve` binds `127.0.0.1` by default; terminate
+  TLS in front of it. `deploy/nginx` shows how.
+- **No CUDA / OpenVINO promise.** The tokens exist and the code path is there, but they need an
+  OpenCV build with those plugins; the OpenCV this is developed against has neither. CPU is the
+  tested default.
+- **No encryption at rest for templates.** `gallery.idx` is plaintext 512-d vectors plus names,
+  created `0600`; the mitigation is the file mode and the flag that disables the cache — not a
+  security claim.
+- **No enrollment over a network transport**, and no enrollment tool in MCP.
+- **Detection runs at a fixed 160×120**, so very small or very distant faces are missed; there is no
+  pyramid or tiling pass (a per-request `detector_input` buys recall instead).
+- **Recognition is an O(N) scan**, and the real ceiling at large N is accuracy, not compute:
+  FAR = 1e-3 at 610 people wants threshold ≈ 0.71, which already rejects 29% of genuine faces. A
+  gallery of thousands needs a stronger embedder, not a faster index.
+- **No accuracy claim beyond what is measured here.** `data/` holds two identities — a regression
+  signal, not a benchmark.
+- **CI covers the weight-free half only.** `.github/workflows/ci.yml` builds against a distro OpenCV on
+  ubuntu-24.04 and runs the five `ctest` targets plus the config-dump and CLI guards — no weights, no
+  photos, no network, so it proves nothing about accuracy or latency. Those numbers stay hand-run
+  recipes, with their commands in the repo so a reviewer repeats them instead of trusting them. No
+  linter or formatter config.
 
-| `recognize.thresh` | against 610 people | against 1680 people |
-|---|---|---|
-| `0.20` — the previous default | **99.7%** of strangers matched *somebody* | 100% |
-| **`0.45` — the default** | **1.3%** | **3.0%** |
+The complete list, with the measurements behind each: [docs/limitations.md](docs/limitations.md).
 
-Measured on LFW (deepfunneled) through the production path on **held-out** photos, reproducible with
-`./main evaluate <dataset>`. `serve` and `mcp` recompute the estimate for *the gallery they loaded*
-at startup and answer it at `/readyz` (`far_1n_estimate`, `far_1n_resolution`, `far_1n_above` /
-`far_1n_pairs`) — a tail this gallery cannot measure comes back as `null`, not `0.0` — because a false
-accept raises no error, returns no 503 and adds no latency spike: it looks exactly like success.
-The arithmetic, both LFW runs and why a 1:1 number (EER, the augmentation harness) must never be
-used to pick a threshold a 1:N shell applies: [docs/evaluation.md](docs/evaluation.md).
+---
+
+## Documentation
+
+The front of this file is the pitch and the evidence. Each deep dive lives in `docs/` and is held to
+the same standard: every claim names the measurement behind it.
+
+| | |
+|---|---|
+| [docs/interfaces.md](docs/interfaces.md) | `identify` · `compare` · `verify` · `demo` — flags, exit-code contracts, why `verify` exits non-zero on "no" |
+| [docs/serving.md](docs/serving.md) | `serve` — endpoints, request-level detector size, the result cache, one capacity budget and what shedding buys (measured), auth, audit, `/metrics`, `deploy/` |
+| [docs/mcp.md](docs/mcp.md) | the four MCP tools and their schemas, and why enrollment is deliberately not one |
+| [docs/models.md](docs/models.md) | the two pinned ONNX exports (sha256, upstream commit), what a model swap can silently change, the two YuNet heads measured against each other |
+| [docs/configuration.md](docs/configuration.md) | precedence, the flat file format, bad input, `paths.root`, registration semantics, the gallery index, the full knobs table |
+| [docs/evaluation.md](docs/evaluation.md) | the 1:1 vs 1:N arithmetic, two LFW runs over disjoint identities, `unreachable` vs measurement resolution, how the startup self-check estimates FAR |
+| [docs/architecture.md](docs/architecture.md) | the layer chain and the namespace rule, the traps that cost real debugging time, how a change is validated |
+| [docs/limitations.md](docs/limitations.md) | the complete list, including the pinned detector export's unreliable last level and how `PriorBox::decode` contains it |
 
 ---
 
@@ -299,61 +366,44 @@ used to pick a threshold a 1:N shell applies: [docs/evaluation.md](docs/evaluati
 
 | | |
 |---|---|
-| `deploy/Dockerfile` | multi-stage: build stage carries `opencv-devel`, runtime carries the single `libopencv413` plus the binary; non-root, assets and index on volumes |
+| `deploy/Dockerfile` | multi-stage: the build stage carries `opencv-devel`, the runtime stage carries one `libopencv` plus the binary; non-root, assets and index on volumes |
 | `deploy/systemd/facerec@.service` | `systemctl start facerec@{1..4}` — four processes, one port, `--reuseport` lets the kernel distribute connections |
 | `deploy/nginx/facerec.conf` | TLS termination; `/metrics` restricted to private ranges |
 
-**Scale out, not up**: one process already uses every core (one pipeline per worker), so the axis
-that matters is processes — and that is a one-flag change, no coordinator and no shared memory.
-Verified here: two processes on one port, two `LISTEN` lines in `ss -lnt`, 60 requests split
-21 / 39 in the access log. Caveats that bite on first deploy (probes are not logged on success,
-`/metrics` is per process): [docs/serving.md](docs/serving.md).
+**Scale out, not up**: one process already uses every core (one pipeline per worker), so the axis that
+matters is processes — a one-flag change, no coordinator, no shared memory. Verified: two processes
+on one port, two `LISTEN` lines in `ss -lnt`, 60 requests split 21 / 39 in the access log.
 
 ---
 
-## Limitations
-
-- Detection runs at a fixed 160×120, so **very small or very distant faces** are missed; there is no
-  pyramid or tiling pass (the per-request `detector_input` buys recall instead).
-- Recognition is an `O(N)` scan, which stays cheap — the real ceiling at large N is **accuracy, not
-  compute**: FAR=1e-3 needs ≈0.71, which already rejects 29% of genuine faces at 610 people. A gallery
-  of thousands needs a stronger embedder and a two-stage search, not just an index.
-- `data/` ships 2 identities with 1 photo each: a regression signal, **not** an accuracy benchmark.
-- Landmarks are coarse (3–5 px fit residual, ~5 px box jitter): identity is robust to it, box edges
-  are not perfectly still.
-- There is no batch mode that writes annotated images; the only visual output is the `demo` window.
-- The pinned fused YuNet export computes 6 of its 1076 anchors unreliably under OpenCV 4.13;
-  `PriorBox::decode` filters those candidates out, so they never surface in an API.
-
-The full list, with the measurements: [docs/limitations.md](docs/limitations.md).
-
----
-
-## Repo layout
+## Layout, build, verify
 
 ```
-common  →  core  →  app  →  serve  →  cli          (src/main.cpp sits on top)
+src/common → src/core → src/app → src/serve → src/cli        (src/main.cpp sits on top)
 ```
 
-`src/` is the only source root; an include names the layer it reaches into
-(`#include "core/engine.hpp"`) and may only point downward. Each layer is also a CMake target, so
-**the build graph is the architecture**, and the fifth ctest target (`scripts/check_layers.py`)
-fails the build on an upward include, an unqualified project include, or a `src/**/*.cpp` that is
-not in `CMakeLists.txt`. Layers 0–3 are one `facerec` namespace; only `src/cli/` and the entry
-point are outside it.
+`src/` is the only source root: an include names the layer it reaches into
+(`#include "core/engine.hpp"`) and may only point downward. Each layer is a CMake target, so the
+build graph *is* the architecture; `scripts/check_layers.py` (ctest target `layers`) fails the build
+on an upward include, an unqualified project include, or a `src/**/*.cpp` that is missing from
+`CMakeLists.txt`. Layers 0–3 share one `facerec` namespace; only `src/cli/` and the entry point sit
+outside it.
 
-The layer table, the namespace rule, the traps (`cv::Size` order,
-detector-space coordinates, `copyMakeBorder` on a submatrix, the cosine contract) and how a change
-is validated: [docs/architecture.md](docs/architecture.md).
+```sh
+cd build && ctest --output-on-failure     # 5 targets, 0.7 s, no weights required
+./main --help                             # every command, and '--dump-config' for every knob
+```
 
----
+Contributions are welcome — especially *measurements* that contradict one of the numbers above, and
+a bug that a test in `tests/` can pin. `docs/architecture.md` ends with the validation recipe the
+author uses.
 
 ## Changes
 
-See [CHANGELOG.md](CHANGELOG.md) for what this revision fixed, added and measured
-(older revisions are in `git log`; releases are tagged, latest `v1.3.0`).
+See [CHANGELOG.md](CHANGELOG.md) for what this revision fixed, added and measured (older revisions
+are in `git log`; releases are tagged, latest `v1.3.0`).
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE). Model weights are third-party works with
-their own terms; check the upstream repositories before redistributing them.
+Apache License 2.0 — see [LICENSE](LICENSE). Model weights are third-party works with their own
+terms; check the upstream repositories before redistributing them.

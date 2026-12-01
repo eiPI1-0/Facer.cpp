@@ -6,8 +6,30 @@ than a strict versioning scheme.
 
 ## Unreleased
 
+### Added
+
+- **CI** (`.github/workflows/ci.yml`): ubuntu-24.04 with the distro `libopencv-dev`, a Release build,
+  the five weight-free `ctest` targets, and two guards a human used to eyeball — `./main --dump-config`
+  byte-equals `config.example.yml` (a knob renamed without regenerating the example fails the job), and
+  `./main compaer` is refused as an unknown subcommand rather than opened as a video source. It
+  deliberately fetches no weights and no photos, so it proves nothing about accuracy or latency — the
+  workflow's own header says so, and `docs/architecture.md` §"How changes are validated" says which half
+  of the verification stays hand-run. Badge added to the README badge row.
+
 ### Changed
 
+- **README rewritten as a front page for readers who arrive knowing nothing.** The hook is the
+  measurement the project exists for — the old default `recognize.thresh = 0.20` admits **99.7% of
+  strangers** against a 610-person gallery, because a 1:1 per-pair number is not a 1:N operating
+  point — followed by "the parts that usually get skipped" (ten properties, each naming the test,
+  startup check or endpoint that keeps it true), a consolidated Numbers table, one-screen interface
+  tour, configuration table, deliberate non-goals and the docs index. Measured claims are unchanged
+  and still traceable to `docs/`; nothing new is asserted.
+- **The README now opens with a real screenshot** (`docs/assets/demo.jpg`, 960×720): `./main demo`
+  on a two-person still frame, boxes, 5-point landmarks and identity labels drawn by this repo's own
+  code. The gallery behind it is two **public-domain NASA portraits** (Jessica Meir, Bill Nelson),
+  enrolled as `alice` / `bob` — no private photos, and the `identify` transcript in the README is the
+  same run's real JSON.
 - **README is a front page again; the detail moved to `docs/`.** 1095 lines → **351**, and eight deep
   dives (~1.0k lines): `interfaces` (flags + exit-code contracts), `serving` (endpoints, cache, the
   capacity budget and the measured shedding comparison, auth/audit, `/metrics`, `deploy/`), `mcp`,
