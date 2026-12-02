@@ -4,7 +4,7 @@ Notable changes to this repository. The format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses release tags rather
 than a strict versioning scheme.
 
-## Unreleased
+## v1.5.0 — 2026-12-02 — a model contract you can configure, a score you can read on screen, an index stamp that notices preprocessing
 
 ### Fixed
 
