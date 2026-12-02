@@ -32,6 +32,12 @@ detector.input_h: 120
 # the aligned crop is warped to exactly this size (ArcFace reference template scaled to it), so the model must be trained on that crop
 embedder.input_w: 112
 embedder.input_h: 112
+# aligned face pixels 0..255 are mapped linearly onto [range_min, range_max] before the forward pass. This IS the model's input convention, so a wrong value degrades every score without any error and self-match stays 1.0000 - there is no self-test that catches it. Measured on one SFace export, cross-person cosine by range: [0,1] 0.909 | [-1,1] 0.903 | [0,2] 0.804 | [-127.5,127.5] 0.783 | [0,255] 0.010 (only the last is a working embedder). ArcFace/MobileFaceNet: -1 and 1 (default). opencv_zoo SFace 2021dec: 0 and 255 (it normalizes inside the graph). (p-127.5)/128 style: -0.99609375 and 0.99609375. Reading a model card that says 'subtract m, divide by s' over 0..255 pixels: range_min = (0-m)/s and range_max = (255-m)/s (scalar m and s, same for all channels - per-channel mean/std is not expressible here). Table: docs/models.md#swapping-the-embedder
+embedder.range_min: -1.00
+# must be greater than embedder.range_min
+embedder.range_max: 1.00
+# 1 = feed RGB (what ArcFace-family exports were trained on), 0 = leave OpenCV's BGR order. Wrong = degraded scores, no error
+embedder.swap_rb: 1
 
 # --- detection ---
 # face is kept above this detector confidence

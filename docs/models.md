@@ -123,9 +123,9 @@ fused@160×120 vs 0.901 / −0.034 / 0.935 for per-level@320×320, zero detectio
 
 What stays fixed regardless of head:
 
-- **normalization is fixed per stage**: detector scale 1.0, no mean, BGR; embedder `1/255`
-  then `(x − 0.5) / 0.5` on RGB — which is what InsightFace-family exports expect
-  (mean/std 127.5).
+- **the detector's normalization is fixed**: scale 1.0, no mean, BGR — every YuNet export in
+  this family takes raw pixels. The embedder's is **configurable**, because that is exactly the
+  knob a swap needs; see [Swapping the embedder](#swapping-the-embedder) below.
 - **alignment is the ArcFace 5-point template** with a square ROI of 3.2 × eye distance. An
   embedder trained on a different crop (MTCNN/RetinaFace) runs without any error and scores
   badly — the one failure mode that stays silent, so check your scores after a swap.
@@ -142,5 +142,64 @@ What stays fixed regardless of head:
 Both decoders check their layout contract instead of trusting it: when the tensors do not match
 the grid implied by `detector.input_w/h` they stop and name the sizes, which turns a wrong
 model/shape pair into a message rather than an out-of-bounds read.
+
+### Swapping the embedder
+
+Three knobs describe the crop the model wants, and all three are model contract rather than
+taste: `embedder.input_w`/`input_h` (the aligned crop is warped to exactly this size) and
+`embedder.range_min`/`range_max`/`swap_rb` (the pixel mapping). Feature dimension needs no knob
+— it is read from the output tensor.
+
+| export | input | `embedder.range_min` / `range_max` |
+|---|---|---|
+| MobileFaceNet, ArcFace/InsightFace family (this repo's default) | 112×112 RGB | `-1` / `1` |
+| `opencv_zoo` SFace `face_recognition_sface_2021dec.onnx` (128-d) | 112×112 RGB | `0` / `255` |
+| (p−127.5)/128-style exports | 112×112 RGB | `-0.99609375` / `0.99609375` |
+
+**How to read any model card into these two numbers.** A card that says “divide by `s`, then
+subtract `m`” (or “subtract `m`, divide by `s`”) over raw 0–255 pixels is one affine map, and our
+chain pins `p=0 → range_min` and `p=255 → range_max`, so:
+
+```
+range_min = (0   - m) / s          range_max = (255 - m) / s
+```
+
+Check it against the third row: `m=127.5, s=128` → `-0.99609375` / `0.99609375` ✓. That works
+**iff** the card's normalisation is affine in the pixel value and the same for all three channels.
+A per-channel mean/std (ImageNet-style `[0.485, 0.456, 0.406]`) is **not** expressible with these
+two numbers — that would need six, and it is the honest limit of this knob family.
+
+the SFace row is **measured, not quoted from its model card**, and it is the reason this is a
+knob at all. The file is `face_recognition_sface_2021dec.onnx` from `opencv_zoo`, 38,696,353 B,
+sha256
+`0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79` — fetched from the zoo's
+`github.com/<repo>/raw/<commit>/…` path (`raw.githubusercontent.com` serves the 131-byte
+Git-LFS pointer instead). Not shipped by this repository. Same three enrollment photos,
+same aligned crops, only `range_min`/`range_max` changed — cross-person cosine
+(alice↔bob / alice↔BruceLi / bob↔BruceLi):
+
+| range | cross-person cosine | self-match | verdict |
+|---|---|---|---|
+| `[0,1]` | +0.909 / +0.759 / +0.876 | 1.000000 | every stranger is above `recognize.thresh: 0.45` |
+| `[-1,1]` (the old hard-coded value) | +0.903 / +0.867 / +0.933 | 1.000000 | same |
+| `[0,2]` | +0.804 / +0.725 / +0.763 | 1.000000 | same |
+| `[-127.5,127.5]` | +0.783 / +0.693 / +0.611 | 1.000000 | same |
+| `[0,255]` | +0.010 / +0.048 / +0.051 | 1.000000 | a working embedder (the default MobileFaceNet scores −0.029 / −0.026 / −0.040 on the same three pairs) |
+
+Two things to take from that table. First, **self-match is `1.000000` in every row** — there is
+no self-test that catches a wrong convention, which is why the value lives in the config and in
+`tests/preprocess.cpp` instead of in someone's memory. Second, the published SFace usage
+(`blobFromImage(face, 1/255, …)`) is *not* what this export wants: its graph begins with
+`_minusscalar0` / `scalar_op*` nodes, so it normalises internally and wants raw 0–255 pixels.
+
+How far the wrong conventions distort the space, measured directly (cosine between one aligned
+face and a **flat grey 112×112 patch** — a pair that should be about as far apart as two images
+can be): `[0,1]` **+0.613**, `[-1,1]` **+0.705**, `[0,255]` **+0.310**. Under the two wrong ones
+the embedding of a face is closer to the embedding of nothing than a working embedder allows.
+
+The second line of defence, added with this change: the three preprocessing knobs (plus
+`align.border`, the detector input size and `display.rfactor`) are part of the enrollment-index
+digest, so changing one rebuilds the index. Without that, an index built under one convention
+would be queried under another — the same silent-corruption failure, one layer down.
 
 ---

@@ -129,6 +129,12 @@ if(FACEREC_BUILD_TESTS)
     target_link_libraries(evaluation PRIVATE facer_app)
     add_test(NAME evaluation COMMAND evaluation)
 
+    # 嵌入模型输入预处理：值域/端点/通道序，以及“默认约定逐位等于改造前那条式子”。
+    # 不需要权重：face_blob() 是纯函数，所以这个约定能被钉住，而不是只能肘眼审代码。
+    add_executable(preprocess tests/preprocess.cpp)
+    target_link_libraries(preprocess PRIVATE facer_core)
+    add_test(NAME preprocess COMMAND preprocess)
+
     # 布局守卫：include 只能向下（见 RFPLAN.md §3.1）。缺 python3 时跳过并留一条 WARNING，
     # 而不是让 ctest 变绿得不明不白。
     find_program(FACEREC_PYTHON3 NAMES python3)

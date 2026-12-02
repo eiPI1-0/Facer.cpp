@@ -94,6 +94,14 @@ std::string base64_encode(const std::vector<uchar>& buf) {
 // Pipeline
 // ---------------------------------------------------------------------------
 
+EmbedderPreprocess embedder_preprocess(const PipelineConfig& cfg) {
+    EmbedderPreprocess pre;
+    pre.lo = cfg.embedder_range_min;
+    pre.hi = cfg.embedder_range_max;
+    pre.swap_rb = cfg.embedder_swap_rb != 0;
+    return pre;
+}
+
 Pipeline::Pipeline(const PipelineConfig& cfg) : cfg_(cfg) {
     dnn_config_ = (cfg.backend == "cuda")        ? DNNConfig::cuda()
                   : (cfg.backend == "openvino")  ? DNNConfig::openvino()
@@ -106,8 +114,10 @@ Pipeline::Pipeline(const PipelineConfig& cfg) : cfg_(cfg) {
     // 默认尺寸的检测器先建好：gallery 构建要用它，第一个请求也不必等。
     Detector& default_detector = detector_for(det_shape_);
 
+    // 预处理走**构造参数**，不是“构造后 set”：下面几行就是注册的入口，任何“设之前”
+    // 的窗口期都会让 gallery 与查询用上两份不同的预处理，而分数看起来完全正常。
     extractor_ = std::make_unique<FeatureExtractor>(cfg.embedder_model, cfg.embedder_input(),
-                                                    dnn_config_);
+                                                    dnn_config_, embedder_preprocess(cfg));
     if (cfg.batch_mode != 0) {
         extractor_->set_batch_mode(cfg.batch_mode > 0);
     }

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>   // snprintf：float 的往返格式就靠它；不依赖传递 include（AGENTS.md 里 token.cpp 丢 <fstream> 的那个教训）
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
@@ -73,6 +74,23 @@ bool knob_as_double(const Knob& k, const PipelineConfig& cfg, double* out) {
         return true;
     }
     return false;
+}
+
+// float knob 的 dump 文本：优先两位小数（生成的示例配置好读），但**只有当它能
+// 逐位往返到同一个 float 时**才用。否则会出现“ dump 出来是 1.00，重新加载就变成 1.0f ”
+// —— 一个模型契约被 dump→load 静默改掉。这正是 embedder.range_min / range_max
+// 这类端点值会碰上的事（(p-127.5)/128 约定的 0.99609375 两位小数装不下）。
+std::string format_knob_float(double v) {
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.2f", v);
+    if (std::strtof(buf, nullptr) == static_cast<float>(v)) return buf;
+    // 能往返的最短表示：精度从小到大试，第一个能还原本值的就用它。
+    for (int prec = 3; prec <= 9; ++prec) {
+        std::snprintf(buf, sizeof(buf), "%.*g", prec, v);
+        if (std::strtof(buf, nullptr) == static_cast<float>(v)) return buf;
+    }
+    std::snprintf(buf, sizeof(buf), "%.9g", v);
+    return buf;
 }
 
 std::string knob_as_string(const Knob& k, const PipelineConfig& cfg) {
@@ -149,6 +167,25 @@ const std::vector<Knob>& knobs() {
                            "template scaled to it), so the model must be trained on that crop"},
         {"embedder.input_h", &PipelineConfig::embedder_input_h, 32, 512,
          "model contract", ""},
+        {"embedder.range_min", &PipelineConfig::embedder_range_min, -255.0, 255.0,
+         "model contract",
+         "aligned face pixels 0..255 are mapped linearly onto [range_min, range_max] before "
+         "the forward pass. This IS the model's input convention, so a wrong value degrades "
+         "every score without any error and self-match stays 1.0000 - there is no self-test "
+         "that catches it. Measured on one SFace export, cross-person cosine by range: "
+         "[0,1] 0.909 | [-1,1] 0.903 | [0,2] 0.804 | [-127.5,127.5] 0.783 | [0,255] 0.010 "
+         "(only the last is a working embedder). ArcFace/MobileFaceNet: -1 and 1 (default). "
+         "opencv_zoo SFace 2021dec: 0 and 255 (it normalizes inside the graph). "
+         "(p-127.5)/128 style: -0.99609375 and 0.99609375. "
+         "Reading a model card that says 'subtract m, divide by s' over 0..255 pixels: "
+         "range_min = (0-m)/s and range_max = (255-m)/s (scalar m and s, same for all channels - "
+         "per-channel mean/std is not expressible here). "
+         "Table: docs/models.md#swapping-the-embedder"},
+        {"embedder.range_max", &PipelineConfig::embedder_range_max, -255.0, 255.0,
+         "model contract", "must be greater than embedder.range_min"},
+        {"embedder.swap_rb", &PipelineConfig::embedder_swap_rb, 0, 1,
+         "model contract", "1 = feed RGB (what ArcFace-family exports were trained on), "
+                           "0 = leave OpenCV's BGR order. Wrong = degraded scores, no error"},
 
         {"detector.conf_thresh", &PipelineConfig::conf_thresh, 0.0, 1.0,
          "detection", "face is kept above this detector confidence"},
@@ -414,6 +451,15 @@ bool validate_config(const PipelineConfig& cfg, std::string& err,
         return false;
     }
 
+    // 预处理区间：hi > lo 是映射成立的前提（相等会让整个 blob 变成常数，网络输出
+    // 与输入无关 —— 又是“不报错、只是全错”的那一类）。
+    if (!(cfg.embedder_range_max > cfg.embedder_range_min)) {
+        err = "embedder.range_max: " + std::to_string(cfg.embedder_range_max) +
+              " must be greater than embedder.range_min: " +
+              std::to_string(cfg.embedder_range_min);
+        return false;
+    }
+
     if (cfg.backend != "cpu" && cfg.backend != "cuda" && cfg.backend != "openvino") {
         err = "dnn.backend: '" + cfg.backend + "' must be one of cpu, cuda, openvino";
         return false;
@@ -435,18 +481,33 @@ bool validate_config(const PipelineConfig& cfg, std::string& err,
                            " (no one will be recognized)");
     }
 
-    // 模型契约警告：用默认模型文件名却给了别的输入尺寸，几乎一定是接错。
-    if (cfg.detector_model == "./models/yunet_120x160.onnx" &&
+    // 模型契约警告：用的是那个已知模型文件，却给了不一样的契约 —— 几乎一定是接错。
+    //
+    // 比的是**文件名**而不是默认路径字符串：resolve_asset_paths 已经在本函数之前跑过，
+    // "./models/x.onnx" 被重写成了 "models/x.onnx"，所以旧版那句相等比较从来就没成立过
+    // —— 两条契约警告是死代码（实测：`--set embedder.input_w=160` 不弹任何警告）。
+    // 按文件名认模型才能真的拦住接错。
+    const std::string det_name = std::filesystem::path(cfg.detector_model).filename();
+    const std::string emb_name = std::filesystem::path(cfg.embedder_model).filename();
+
+    if (det_name == "yunet_120x160.onnx" &&
         (cfg.detector_input_w != 160 || cfg.detector_input_h != 120)) {
         warnings.push_back("detector.input_w/input_h (" + std::to_string(cfg.detector_input_w) +
                            "x" + std::to_string(cfg.detector_input_h) +
                            ") do not match the default YuNet 120x160 model; "
                            "PriorBox::decode assumes that layout");
     }
-    if (cfg.embedder_model == "./models/mobilefacenet.onnx" &&
+    if (emb_name == "mobilefacenet.onnx" &&
         (cfg.embedder_input_w != 112 || cfg.embedder_input_h != 112)) {
         warnings.push_back("embedder.input_w/input_h do not match the default MobileFaceNet "
                            "112x112 model; align_face() targets the same 112x112 template");
+    }
+    if (emb_name == "mobilefacenet.onnx" &&
+        (cfg.embedder_range_min != -1.0f || cfg.embedder_range_max != 1.0f ||
+         cfg.embedder_swap_rb != 1)) {
+        warnings.push_back("embedder.range_min/range_max/swap_rb are not the [-1,1] RGB "
+                           "convention the MobileFaceNet export was trained on; wrong values "
+                           "degrade every score with no error (self-match stays 1.0000)");
     }
     if (cfg.detect_every > 1) {
         warnings.push_back("tracker.detect_every > 1 trades ~0.75 ms/frame for box lag "
@@ -570,8 +631,7 @@ void dump_config(std::ostream& os, const PipelineConfig& cfg) {
         if (std::get_if<IntMember>(&k.member)) {
             os << static_cast<long>(std::lround(v)) << "\n";
         } else {
-            os.precision(2);
-            os << std::showpoint << std::fixed << v << "\n";
+            os << format_knob_float(v) << "\n";
         }
     }
 }

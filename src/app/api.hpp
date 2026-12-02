@@ -56,6 +56,12 @@ struct IdentifyResult {
     std::vector<FaceResult> faces;
 };
 
+// cfg 的三条预处理旋钮 -> 引擎的 EmbedderPreprocess。
+//
+// 放在这里而不是 config.hpp：那个头被所有 TU include，而 EmbedderPreprocess 需要
+// opencv.hpp（core/engine.hpp）。让它只被真正提特征的调用方拉进来。
+EmbedderPreprocess embedder_preprocess(const PipelineConfig& cfg);
+
 // 应用级流水线：detector + extractor + gallery。
 //
 // **一个实例只能被一个线程使用**：cv::dnn::Net 的 setInput/forward 不是线程安全的，

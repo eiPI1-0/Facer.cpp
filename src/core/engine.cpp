@@ -338,9 +338,11 @@ bool features_from_img(const cv::Mat& img, Detector& detector,
 
 FeatureExtractor::FeatureExtractor(const std::string& model_path,
                                    cv::Size input_shape,
-                                   const DNNConfig& config) :
+                                   const DNNConfig& config,
+                                   const EmbedderPreprocess& preprocess) :
         model(cv::dnn::readNet(model_path)),
-        input_shape(std::move(input_shape)) {
+        input_shape(std::move(input_shape)),
+        preprocess_(preprocess) {
     model.setPreferableBackend(config.backend);
     model.setPreferableTarget(config.target);
     // 实测：CPU 后端 batch 无收益（OpenCV 逐样本跑图 + 内部 blob 重建），
@@ -348,12 +350,41 @@ FeatureExtractor::FeatureExtractor(const std::string& model_path,
     batch_mode_ = (config.target != cv::dnn::DNN_TARGET_CPU);
 }
 
+// 0..255 -> 网络输入的仿射。第一段是改造前就有的那条式子，**逐位不改**；第二段把 [-1,1]
+// 仿射到 [lo,hi]，默认区间下提前返回（真跑一遍是 `*1.0f + 0.0f`，除了零的符号以外不改任何
+// 位）。所以“换旋钮不改变默认行为”不是口号：README / docs 里已发布的分数（自匹配 1.0000、
+// 跨人 -0.028715）仍然成立 —— 而这件事由 tests/preprocess.cpp 穷举 u8 的 256 个取值逐位断言，
+// 不靠这段注释。
+namespace {
+
+void map_to_range(cv::Mat& blob, const EmbedderPreprocess& pre) {
+    blob = (blob - 0.5) / 0.5;                      // 老式子：[0,1] -> [-1,1]
+    if (pre.lo == -1.0f && pre.hi == 1.0f) return;  // 默认约定：第二段不需要
+    const float a = 0.5f * (pre.hi - pre.lo);       // -1 -> lo
+    const float b = 0.5f * (pre.hi + pre.lo);       // +1 -> hi
+    blob = blob * a + b;
+}
+
+}  // namespace
+
+// 对齐好的人脸 -> 网络输入 blob。它是**自由函数**并且写在头文件里，不是为了风格：这个
+// 契约要在没有权重的 CI 里测（tests/preprocess.cpp）—— 它是最值得测的那类代码，错值不
+// 报错，只是所有分数变差。
+cv::Mat face_blob(const std::vector<cv::Mat>& imgs, const cv::Size& input_shape,
+                  const EmbedderPreprocess& pre) {
+    if (imgs.empty()) {
+        return {};
+    }
+    cv::Mat blob;
+    cv::dnn::blobFromImages(imgs, blob, 1. / 255., input_shape, cv::Scalar(),
+                            pre.swap_rb, false);
+    map_to_range(blob, pre);
+    return blob;
+}
+
 cv::Mat FeatureExtractor::extract(const cv::Mat& img) const {
-    cv::Mat blob_faceAligned, output;
-    cv::dnn::blobFromImage(img, blob_faceAligned, 1. / 255.,
-                           input_shape, cv::Scalar(), true, false);
-    blob_faceAligned = (blob_faceAligned - 0.5) / 0.5;
-    model.setInput(blob_faceAligned);
+    cv::Mat output;
+    model.setInput(face_blob({img}, input_shape, preprocess_));
     model.forward().copyTo(output);
     return output;
 }
@@ -364,12 +395,8 @@ std::vector<cv::Mat> FeatureExtractor::extract_batch(const std::vector<cv::Mat>&
         return results;
     }
 
-    cv::Mat blob;
-    cv::dnn::blobFromImages(imgs, blob, 1. / 255.,
-                            input_shape, cv::Scalar(), true, false);
-    blob = (blob - 0.5) / 0.5;
-
-    model.setInput(blob);
+    // 与单张路径同一个 face_blob：两条路径共用一个预处理，它们不可能说两套话。
+    model.setInput(face_blob(imgs, input_shape, preprocess_));
     cv::Mat output = model.forward();
 
     int num = static_cast<int>(imgs.size());

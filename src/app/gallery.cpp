@@ -42,10 +42,29 @@ bool stat_file(const std::string& path, FileStamp& out) {
     return true;
 }
 
-// 源文件戳：两个模型 + 每张注册照片的 (path, size, mtime)，排序后取摘要。
+// 预处理契约写进戳里。缓存索引存的是**特征**，而特征除了取决于源文件，还取决于提它时
+// 用的那套预处理；只钉文件的话，“换了预处理再去读旧索引”就看不出来了 —— 而“预处理与库
+// 不一致”正是本仓反复出现的那个故障形状：不报错、不 503、分数看起来完全正常，只是全错。
+// 所以每一段影响特征的旋钮都写进去：letterbox 尺寸与 rfactor、提取器输入尺寸与归一化
+// 区间/通道序、对齐填充。
+void append_preprocess_contract(std::ostream& os, const PipelineConfig& cfg) {
+    char buf[160];
+    std::snprintf(buf, sizeof(buf),
+                  "prep|det=%dx%d|disp_rfactor=%d|emb=%dx%d|range=%.9g,%.9g|swap_rb=%d"
+                  "|border=%s|",
+                  cfg.detector_input_w, cfg.detector_input_h, cfg.rfactor,
+                  cfg.embedder_input_w, cfg.embedder_input_h,
+                  static_cast<double>(cfg.embedder_range_min),
+                  static_cast<double>(cfg.embedder_range_max), cfg.embedder_swap_rb,
+                  cfg.align_border.c_str());
+    os << buf;
+}
+
+// 源文件戳：预处理契约 + 两个模型 + 每张注册照片的 (path, size, mtime)，排序后取摘要。
 // 只 stat、不解码，所以每次启动校验都很便宜。
 std::string source_stamp(const PipelineConfig& cfg) {
     std::ostringstream os;
+    append_preprocess_contract(os, cfg);
     FileStamp fs;
     for (const std::string* path : {&cfg.detector_model, &cfg.embedder_model}) {
         if (stat_file(*path, fs)) {

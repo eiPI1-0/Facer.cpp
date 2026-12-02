@@ -40,6 +40,20 @@ struct PipelineConfig {
     int detector_input_w = 160, detector_input_h = 120;   // YuNet + PriorBox::decode 的先验框布局
     int embedder_input_w = 112, embedder_input_h = 112;   // ArcFace 对齐模板 / MobileFaceNet 输入
 
+    // 嵌入模型的输入预处理，与权重同等级别的模型契约：对齐后的人脸（0..255 像素）
+    // 线性映射到 [range_min, range_max]，swap_rb 决定通道序（OpenCV 原生 BGR -> 模型常用 RGB）。
+    // 实测过的三种（同一批三张注册照，只改区间，表在 docs/models.md#swapping-the-embedder）：
+    //   ArcFace/MobileFaceNet [-1,1]（默认）
+    //   opencv_zoo SFace 2021dec [0,255] —— 它把归一化烙进了图里（开头的 _minusscalar0 /
+    //   scalar_op* 节点），所以吃原始像素；按它 model card / demo 里的 1/255 喂会让陌生人
+    //   两两余弦升到 0.90+。这条是量出来的，不是抄的。
+    // (p-127.5)/128 那类导出：[-0.99609375, 0.99609375]。
+    // 拿错约定的症状是“谁都认成同一个人”，而 self-match 仍然完美 1.0（完全不可见），
+    // 所以它是可配的旋钮而不是硬编码 —— 换 embedder 时必须能一起换掉它。
+    float embedder_range_min = -1.0f;
+    float embedder_range_max = 1.0f;
+    int   embedder_swap_rb   = 1;
+
     // 检测
     float conf_thresh = 0.6f;
     float nms_thresh  = 0.3f;

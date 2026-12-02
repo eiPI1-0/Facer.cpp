@@ -6,6 +6,14 @@ than a strict versioning scheme.
 
 ## Unreleased
 
+### Fixed
+
+- **两条模型契约警告此前是死代码。** `validate_config` 里拿 `cfg.detector_model` / `cfg.embedder_model`
+  与字面量 `"./models/…"` 比相等，但 `resolve_asset_paths` 在它之前就已经把 `./models/x.onnx`
+  重写成 `models/x.onnx` —— 等式永远不成立。实测（HEAD）：`--set embedder.input_w=160` 与
+  `--set detector.input_w=320` 都不弹任何警告。现在按**文件名**认模型，三条契约警告（YuNet 输入尺寸、
+  MobileFaceNet 输入尺寸、MobileFaceNet 预处理区间）都实测会弹，默认配置下 0 条。
+
 ### Changed
 
 - **仓库改名 `Facer.cpp`**（GitHub 上已改，旧 URL `.../FaceRecognition` 现在 301 到新地址）。名字这次落到了
@@ -30,9 +38,31 @@ than a strict versioning scheme.
 - 验证：clean reconfigure（target 改名必须）+ `make` + **ctest 5/5（0.75 s）**；`./facer compaer` 仍被当
   未知子命令拒绝；`config.example.yml` 重新生成后与 `./facer --dump-config` 逐字节相同；README + `docs/*.md`
   的链接与锚点守卫 9 个文件 0 断链。
+- **注册索引的判定依据补上了预处理契约**（`Gallery::source_stamp`）。过去它只 stat 两个模型文件和每张注册照，
+  于是换 `align.border` / 输入尺寸 / `display.rfactor` 时索引会被静默复用 —— 库与查询从此用了两份不同的预处理，
+  分数看起来完全正常、只是全错（与 `align.border` 做错时是同一个失败模式，只是发生在索引层）。
+  现在这些旋钮串进同一个摘要。实测：只改 `embedder.range_max`（模型与照片一个字节没动）索引摘要从
+  `1c6093e003ca…` 变为 `f64a8c9e213a…`，改回默认又逐位回到 `1c6093e003ca…`；`align.border=reflect` 同样触发重建。
+  护栏本身也做了变异实验：`demo` 换 `--set embedder.range_min=0 --set embedder.range_max=255` 再启动，日志从
+  `Loaded 3 person(s) (index)` 变 `(rebuilt)`（同一约定再启动仍是 `(index)`）；把这三条旋钮从戳里拿掉再跑
+  同样的切换，日志还是 `(index)` —— 旧索引被静默复用，不弹任何警告。
+- 小数旋钮的 dump 精度：过去一律两位小数，`0.99609375` 这类区间端点 dump 出来是 `1.00`，dump→load 就把
+  模型契约改掉了。现在用“能往返的最短表示”，其余旋钮的输出维持原样（`0.60` / `-1.00`）。
 
 ### Added
 
+- **嵌入模型的输入预处理现在可配**：`embedder.range_min` / `embedder.range_max` / `embedder.swap_rb`。
+  对齐后的人脸像素 `0..255` 被线性映射到 `[range_min, range_max]`，再按 `swap_rb` 决定通道序 —— 这就是
+  “换一个嵌入模型能不能用”的那三个值，过去硬编码在 `FeatureExtractor::extract` 里。
+  为什么它必须可配、而且为什么它是本项目唯一一个“值错了完全不可见”的旋钮：同一个 SFace 导出，只改区间，
+  三张注册照两两余弦为 `[0,1]` **0.909** / `[-1,1]` **0.903** / `[0,2]` **0.804** / `[-127.5,127.5]` **0.783** /
+  `[0,255]` **0.010** —— 只有最后一个算真正的嵌入模型，而**以上每一种的 self-match 都是 1.0000**。
+  顺带纠正一处经验之谈：opencv_zoo SFace 的 demo 写 `blobFromImage(face, 1/255, …)`，但这个导出的图开头
+  就有 `_minusscalar0` / `scalar_op*`，归一化已经烙进图里，它要的是原始 0–255 像素。是量出来的，不是抄的。
+- **`tests/preprocess.cpp`（ctest 第 6 个 target）**：钉住每条约定映射到的外端点与值域、`swap_rb` 真的换
+  通道、batch 与逐张逐图一致，以及**默认约定逐位等于改造前那条 `(p/255-0.5)/0.5` 式**（0 个 float 不同，
+  maxabsdiff 0）—— 所以 README/docs 里已发布的分数（自匹配 1.0000、跨人 `-0.028715`）一个都没动，
+  实测复核：`./facer compare data/alice/meir.jpg data/bob/nelson.jpg` = `-0.028715`，与 `docs/interfaces.md` 一致。
 - **README 头图换成动图** `docs/assets/hero.gif`（4.1 MiB，640×480，62 帧 @15 fps，4.1 s）：`./facer demo` 的
   真实画面，含它自己的 `Inference time` 读数。素材是把两张 NASA 公有领域肖像用**真检测器**裁出脸部贴片，
   贴在中性背景上漂移 —— 刻意排了三段可看的戏：第 31–35 帧一次光照骤降（检测掉一张脸，框由匀速预测维持、
