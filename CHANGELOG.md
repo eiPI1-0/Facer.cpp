@@ -4,6 +4,46 @@ Notable changes to this repository. The format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses release tags rather
 than a strict versioning scheme.
 
+## Unreleased
+
+### Fixed
+
+- **OpenCV 5 的两处兼容修复。5.1.0 下 `make` 干净、`ctest` 6/6、fused 头 `alice` 自匹配 1.0000、
+  per-level 2023mar@320 `det 0.9276`。** 两条改动都在 5.1 上编译并跑过；第一条**也**在切到 5 之前的
+  4.13 上跑过，数值与改动前已发布的三个锚点一致（`alice` 1.0000、per-level `det 0.9276`、
+  `compare -0.028715`）；per-level 那个 0.9276 在 5.1 上也是同一个值。
+  1. **认检测头在 5.x 下必然失败。** `make_detector_head()` 此前吃 `Net::getLayerNames()`，而 5.1 的
+     ONNX 引擎（ONNX Runtime）返回的是它重写/融合后的**内部节点名**（`Conv_0`、`Concat_74`…），两个
+     YuNet 都认不出头：fused 报 `net.getLayerNames() is empty or does not expose the detector output
+     names`，per-level 报 `does not expose the per-level head names`（两个权重都实测过）。现在喂
+     **`getUnconnectedOutLayersNames()` ∪ `getLayerNames()`**（去重，只在加载时一次）——前者在两代里
+     都给出图声明的输出名（4.x 还按选中的输出过滤，所以不能只喂它）。
+  2. **`cv::Mat_<T>(rows,cols) << v, v, …` 这个逗号初始化器在 5 里被删了**（`no match for
+     'operator<<'`）。全仓只有对齐的相似度矩阵这一处，换成两代都在的 `Matx`：
+     `cv::Mat(cv::Matx23d(a, -b, tx, b, a, ty))`。实测在 5.1 下它与手工 `at<double>` 填充**字节全等**，
+     `warpAffine` 用两者的输出 `max|Δ| = 0`。（4.13 这次没能在本机重编 —— 4.x 的 C++ 头已不在，
+     `Matx → Mat` 构造函数在两代里都有，CI 的发行版 4.x 会编到它。）
+- **`gallery.idx` 的戳此前不含 OpenCV 版本**（只有预处理契约 + 模型 size/mtime + 照片），换 OpenCV
+  之后旧索引会被**静默复用**：库里的特征是旧版算的、查询是新版算的，分数照样看着正常。实测把 5.1 的
+  二进制对着旧索引跑，`alice` 自匹配 **0.9999**；删掉索引重建后回到 **1.0000**。
+  现在 `CV_VERSION` 进戳（`source_stamp` 就是写进索引头的那条 `fingerprint`，也是 result cache 键的
+  一部分，所以一处覆盖两边）。A/B：不带版本的戳 `70134585…`、带版本 `96d48e02…`；把旧戳的索引放回原地，
+  新二进制判它过期并重建，第二次运行才命中（索引字节不再变）。副作用：同一份 `gallery.idx` 会被两代
+  OpenCV 交替重建 —— 这是有意的。
+
+### Notes
+
+- 换 OpenCV 大版本端到端分数会漂：`compare` alice↔bob `-0.028715`（4.13）→ `-0.027679`（5.1，两次
+  运行一致）。dnn 侧排除过（同一 blob、同一模型，两代 `max|Δ| = 3.7e-6`），`warpAffine` 对同一输入
+  逐位一致；嫌疑是解码器 —— `ldd` 显示 5.1 的 imgcodecs 同时链 `libjpeg.so.62` 与 `libjpeg.so.8`，
+  旧 4.13 build 只链后者；**这一条没钉死**（要钉得同时持有两代二进制逐像素 diff `imread`）。可参照的是
+  同一个 build 里只换解码路径（ffmpeg 重编码成无损 PNG）：自匹配 1.0000 → 0.9988、跨人 cosine → −0.0219，
+  即 1e-3 这个尺度本来就在解码器的敏感区里。
+- 因此：README / docs 里现有数字（`compare -0.028715`、self `1.0000`、LFW/EER/FAR 表、`0.93 / 4.47 ms`、
+  augmentation `0.845 / -0.029 / 0.874`）都是 OpenCV 4.13 上量的，切到 5 会在 1e-3 与零点几 ms 尺度上漂。
+  要么标注 measured with OpenCV 4.13，要么在 5 上重跑 `evaluate` + augmentation harness 刷表。
+  CI 仍跑发行版 4.x，所以那些 guard 不会替你发现这件事。
+
 ## v1.5.0 — 2026-12-02 — a model contract you can configure, a score you can read on screen, an index stamp that notices preprocessing
 
 ### Fixed
