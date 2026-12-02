@@ -78,7 +78,8 @@ More photos per person ⇒ more stable fused feature. Accuracy is dominated by h
 the recognition environment (distance, lighting, camera) is to the registration photos.
 
 The built features are cached in `paths.gallery_index` (default `./gallery.idx`; an empty
-value disables the cache). The index carries a fingerprint of the model files and of every
+value disables the cache). The index carries a fingerprint of the model files, the embedder
+pre-processing contract, the OpenCV version (`CV_VERSION`) and of every
 registration photo (path, size, mtime) — any change rebuilds it from the photos, so a change
 in the preprocessing convention needs no migration step, and a corrupt index just rebuilds.
 

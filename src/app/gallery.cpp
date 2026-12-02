@@ -15,6 +15,7 @@
 #include <iostream>
 
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/core/version.hpp>
 
 #include "common/encoding.hpp"
 #include "app/evaluation.hpp"
@@ -65,6 +66,10 @@ void append_preprocess_contract(std::ostream& os, const PipelineConfig& cfg) {
 std::string source_stamp(const PipelineConfig& cfg) {
     std::ostringstream os;
     append_preprocess_contract(os, cfg);
+    // OpenCV 的版本也进戳。换 OpenCV（4.13 → 5.1 这类）会换掉 JPEG 后端和重采样的最后一位，
+    // 旧索引里的特征就不是同一条预处理链产出的了；实测换版本后自匹配 1.0000 → 0.9999，
+    // 而戳里没有版本时这种复用是完全静默的。
+    os << "opencv:" << CV_VERSION << ';';
     FileStamp fs;
     for (const std::string* path : {&cfg.detector_model, &cfg.embedder_model}) {
         if (stat_file(*path, fs)) {
