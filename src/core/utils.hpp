@@ -21,10 +21,15 @@ cv::Mat letterbox(const cv::Mat& img, const cv::Size& size,
                   const cv::Scalar& border = cv::Scalar(0, 0, 0));
 // measured 可选，按 faces 顺序标记该框本帧是否有检测支撑（0 = 纯预测/外推）。
 // 预测框用另一种颜色、更细的线画：一眼能分清哪些是检测出来的、哪些是补出来的。
+//
+// text 可选，按 faces 顺序给出框上那一行字；null = 打 faces[i].score（检测置信度，
+// 旧行为）。文字内容故意交给调用方：core 不认识"身份分数"这个概念，它只负责把检测
+// 坐标按 rfactor 映射上屏。传 text 还能把"名字 + 分数"合成一行（比两次 putText 便宜）。
 void draw(cv::Mat& img,
           const std::vector<Face>& faces,
 	  const int rfactor = 5,
-          const std::vector<char>* measured = nullptr);
+          const std::vector<char>* measured = nullptr,
+          const std::vector<std::string>* text = nullptr);
 
 
 }  // namespace facer

@@ -62,6 +62,8 @@ recognize.self_far_warn: 0.01
 # --- display ---
 # display frame = detector input x rfactor; letterbox canvas, and the scale draw()/putText() map detection coords by
 display.rfactor: 6
+# which number goes on the box: identity (default, the match score) | detector (YuNet's confidence). Neither costs an extra forward - both are already computed every frame (the match score comes from gallery.best_match, which also fills the best score when the match is REJECTED, so an Unknown face still shows how close it was). Caveat to keep visible on screen: the identity score is a max over the whole gallery, so it is gallery-size dependent and NOT comparable across galleries - the demo draws the decision line (recognize.thresh) next to it. Text cost measured: 0.05 ms/frame for all labels at 8 faces, vs 4.47 ms per face to embed
+display.label: identity
 
 # --- tracking ---
 # one of two association gates: IoU above which a detection is the same track. The other gate is tracker.dist_ratio - a face at the frame edge alternates between whole-face and visible-part boxes, measured adjacent-frame IoU 0.37, so IoU alone splits one face into parallel tracks

@@ -219,6 +219,17 @@ const std::vector<Knob>& knobs() {
         {"display.rfactor", &PipelineConfig::rfactor, 1, 16,
          "display", "display frame = detector input x rfactor; letterbox canvas, and the "
                     "scale draw()/putText() map detection coords by"},
+        {"display.label", &PipelineConfig::display_label,
+         -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+         "display", "which number goes on the box: identity (default, the match score) | "
+                    "detector (YuNet's confidence). Neither costs an extra forward - both are "
+                    "already computed every frame (the match score comes from gallery.best_match, "
+                    "which also fills the best score when the match is REJECTED, so an Unknown "
+                    "face still shows how close it was). Caveat to keep visible on screen: the "
+                    "identity score is a max over the whole gallery, so it is gallery-size "
+                    "dependent and NOT comparable across galleries - the demo draws the decision "
+                    "line (recognize.thresh) next to it. Text cost measured: 0.05 ms/frame for "
+                    "all labels at 8 faces, vs 4.47 ms per face to embed"},
 
         {"tracker.iou", &PipelineConfig::tracker_iou, 0.0, 1.0,
          "tracking", "one of two association gates: IoU above which a detection is the same "
@@ -442,6 +453,11 @@ bool validate_config(const PipelineConfig& cfg, std::string& err,
                   "' must be one of off, error, warn, info, debug";
             return false;
         }
+    }
+
+    if (cfg.display_label != "identity" && cfg.display_label != "detector") {
+        err = "display.label: '" + cfg.display_label + "' must be one of identity, detector";
+        return false;
     }
 
     if (cfg.align_border != "replicate" && cfg.align_border != "reflect" &&

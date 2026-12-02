@@ -49,7 +49,34 @@ than a strict versioning scheme.
 - 小数旋钮的 dump 精度：过去一律两位小数，`0.99609375` 这类区间端点 dump 出来是 `1.00`，dump→load 就把
   模型契约改掉了。现在用“能往返的最短表示”，其余旋钮的输出维持原样（`0.60` / `-1.00`）。
 
+  - **演示窗口框上那个数字换成了身份分数**（`display.label: identity`，框上原来两行文字合成一行）。
+    以前框角打的是 YuNet 的检测置信度，而身份分数**每帧本来就已经算出来了、只是被丢掉**：
+    `recognize_frame` 调 `Gallery::best_match(feature, thresh, sim, hit)`，`sim` 用完即扔，而且
+    `best_match` 在**判定拒绝**时也照样填最高分 —— 所以"没匹配上"也有数字可打。现在框上是
+    `alice 0.9987`，认不出是 `? 0.3012`（那个数是库里最像的人，它解释"为什么没匹配上"，正是旧版
+    只有一个 `Unknown` 时看不出来的信息）。成本实测：8 脸时**所有**文字合计 0.05 ms/帧，提特征是
+    4.47 ms/脸 —— 换数字不多一次 forward。想回到旧行为：`--set display.label=detector`。
+  - **画面上多一行 legend**（`box number = best match cosine, match if >= 0.45 | gallery 3`）。身份分数是对
+    **整个库取 max**，不是概率、也不同库之间可比（同一个 0.20 在 610 人库 99.7% 误识）。把判定线与库人数写在
+    数字旁边，比把分数洗得像概率便宜得多 —— 后者只会让假接受更好看。
+  - 顺带量到一条与本次改动无关的差异，写进 `docs/interfaces.md`：**demo 的画面走 `cv::VideoCapture`
+    （FFmpeg）解码文件源，`identify`/`compare` 走 `cv::imread`**，`meir.jpg` 上两种解码 88% 的像素不同
+    （每通道 mean 1.23 / max 97），同一张照片自匹配 `imread` **1.000000** vs 画面路径 **0.998732**。
+    两边都不是 bug，但分数只能在同一条路里比 —— 别去追一个和 `identify` 不一致的 demo 数字。
+  - 验证：`make` + **ctest 6/6**；截图逐像素核对（把 `putText` 的字形按同一字体/字号/颜色渲染出来，与真实
+    Xvfb 窗口截图在笔画像素上比对）：identity 截图命中 `alice 0.9987` = **1.000**（次优候选 0.980），
+    detector 截图命中 `alice 0.9999` = **1.000**，与 `identify` JSON 的 `det_score: 0.9999` 一致；
+    默认配置下已发布分数不变（`compare` = `-0.028715`，`identify` 自匹配 `1.0000`）。
+
 ### Added
+
+  - **`display.label`**（`identity` 默认 / `detector`）：框上那一行打哪个分数。走 `knobs()`，所以
+    `--set` / 配置文件 / 取值校验 / `--dump-config` 自动跟上（非法取值硬停：
+    `display.label: 'score' must be one of identity, detector`；拼错给相近建议：
+    `Unknown knob: display.lable; did you mean display.rfactor display.label`）。它**不进** gallery 索引戳 ——
+    这个 knob 不影响特征，改它不该让索引重建。core 侧的配套是 `draw()` 新增可选 `text` 参数
+    （null = 旧行为，打 `Face::score`）：文字内容故意由调用方决定，core 不认识"身份分数"这个概念。
+    另外框上的文字现在不会在右边贴边的脸上被画布裁掉半截（超界整行左移贴右，框不动）。
 
 - **嵌入模型的输入预处理现在可配**：`embedder.range_min` / `embedder.range_max` / `embedder.swap_rb`。
   对齐后的人脸像素 `0..255` 被线性映射到 `[range_min, range_max]`，再按 `swap_rb` 决定通道序 —— 这就是

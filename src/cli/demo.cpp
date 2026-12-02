@@ -27,15 +27,29 @@ namespace {
 
 // 跨帧的识别状态。标签挂在**轨迹 ID** 上而不是框上：框每帧都在动、还可能被外推，
 // ID 才是"同一个人"的载体。
+// 一次"真证据"的结果。分数挂在同一条记录上，于是它的生命周期与标签完全一致：
+// 外推帧沿用上一次实测的分数，而那条轨迹本来就已经画成橙色细线（draw 的约定），
+// 不需要再为"这个分数是几帧前的"新增状态或新增视觉语言。
+struct Label {
+    std::string name;       // 空 = 这次不提像（空名也是真证据：人脸走开了名字必须跟着走）
+    float score = -1.0f;    // 库里最像那个人的 cosine —— **没到阈值时也照样有值**
+    bool has_score = false; // 只有"空库 / 对齐失败"才是 false。-1.0 不当哨兵用：真实 cosine
+                            // 本来就能是负的（跨人实测 -0.05 量级）
+    long frame_no = 0;
+};
+
 struct Recognizer {
-    std::map<int, std::pair<std::string, long>> label_of;   // 轨迹 ID -> (名字, 出证据的帧号)
-    std::vector<cv::Mat> features;                          // 复用，省掉每帧重新分配
+    std::map<int, Label> label_of;      // 轨迹 ID -> 最近一次真证据
+    std::vector<cv::Mat> features;      // 复用，省掉每帧重新分配
 };
 
 struct FrameOut {
     std::vector<Face> faces;             // 与 tracks 等长（含纯预测轨迹），画框用
     std::vector<char> measured;          // 1 = 本帧有检测支撑，0 = 外推（draw 会画成细线/另色）
-    std::vector<std::string> labels;     // 与 faces 等长
+    std::vector<std::string> names;      // 与 faces 等长；空 = 认不出。怎么显示由调用方定，
+                                         // 这里不写死 "Unknown"（万一有人建了 data/Unknown/）
+    std::vector<float> scores;           // 仅当 has_score 有意义
+    std::vector<char> has_score;
 };
 
 // 识别策略：只有"本帧有检测支撑"的轨迹才去对齐+提特征；纯预测的沿用缓存里上一次
@@ -58,7 +72,7 @@ FrameOut recognize_frame(Recognizer& rec,
     FrameOut out;
     out.faces.reserve(tracks.size());
     out.measured.reserve(tracks.size());
-    out.labels.reserve(tracks.size());
+    out.names.reserve(tracks.size());
 
     std::vector<Face> to_embed;              // 只含有检测支撑的轨迹
     std::vector<size_t> embed_of;            // to_embed[k] -> tracks 下标
@@ -73,20 +87,28 @@ FrameOut recognize_frame(Recognizer& rec,
 
     // features[k] 与 to_embed[k] 一一对应；对齐失败的人脸对应空 Mat
     rec.features = extract_face_features(im, to_embed, extractor, det_shape);
+    // 空库时 best_match 给不出任何数（rank 为空），那种情况明确标成"没有分数"，
+    // 不让 -1.0 这个初始化值冒充一个 cosine。
+    const bool can_score = gallery.size() > 0;
     for (size_t k = 0; k < embed_of.size(); ++k) {
-        std::string name;
+        Label lab;
+        lab.frame_no = frame_no;
         if (!rec.features[k].empty()) {
             float sim = -1.0f;
             std::string hit;
+            // 走的是与 identify / serve / verify **同一个** best_match：画面上那个数字必须
+            // 就是做决定用的那个数字，不能是第二套算法（第二套迟早对不上）。
             if (gallery.best_match(rec.features[k], recogn_thresh, sim, hit)) {
-                name = hit;
+                lab.name = hit;
             }
+            lab.score = sim;
+            lab.has_score = can_score;
         }
-        rec.label_of[tracks[embed_of[k]].id] = {name, frame_no};
+        rec.label_of[tracks[embed_of[k]].id] = lab;
     }
 
     for (auto it = rec.label_of.begin(); it != rec.label_of.end();) {
-        if (frame_no - it->second.second > max_lost) {
+        if (frame_no - it->second.frame_no > max_lost) {
             it = rec.label_of.erase(it);
         } else {
             ++it;
@@ -95,9 +117,15 @@ FrameOut recognize_frame(Recognizer& rec,
 
     for (const auto& t : tracks) {
         const auto it = rec.label_of.find(t.id);
-        out.labels.push_back((it != rec.label_of.end() && !it->second.first.empty())
-                                 ? it->second.first
-                                 : std::string("Unknown"));
+        if (it == rec.label_of.end()) {
+            out.names.emplace_back();
+            out.scores.push_back(-1.0f);
+            out.has_score.push_back(0);
+        } else {
+            out.names.push_back(it->second.name);
+            out.scores.push_back(it->second.score);
+            out.has_score.push_back(it->second.has_score ? 1 : 0);
+        }
     }
     return out;
 }
@@ -211,10 +239,20 @@ int run_pipeline(const PipelineConfig& cfg, const std::string& source) {
                                             tracker.params().max_lost, gallery,
                                             cfg.recogn_thresh,
                                             im, extractor, detector.shape());
+        // 一个框一行字（旧版是两行：名字由这里打、置信度由 draw 打）。合并后比旧版还省：
+        // 实测所有文字合计 0.05 ms/帧（8 脸），而提特征是 4.47 ms/脸 —— 差两个量级。
+        // 认不出的脸打 "? <库里最像的分数>"：这一格以前只有 "Unknown"，而那个数恰好是解释
+        // "为什么没匹配上"最有用的信息，且 best_match 在拒绝时也照填它，不要额外代价。
+        const bool identity = cfg.display_label == "identity";
+        std::vector<std::string> texts(fr.faces.size());
         for (size_t i = 0; i < fr.faces.size(); ++i) {
-            cv::putText(im, fr.labels[i], fr.faces[i].bbox.top_left * rfactor,
-                        cv::FONT_HERSHEY_SIMPLEX, 0.5,
-                        cv::Scalar(0, 255, 0), 1);
+            std::string text = fr.names[i].empty() ? std::string("?") : fr.names[i];
+            if (identity) {
+                if (fr.has_score[i]) text += cv::format(" %.4f", fr.scores[i]);
+            } else {
+                text += cv::format(" %.4f", fr.faces[i].score);
+            }
+            texts[i] = text;
         }
 
         cvtm.stop();
@@ -222,7 +260,17 @@ int run_pipeline(const PipelineConfig& cfg, const std::string& source) {
         std::string timeLabel = cv::format("Inference time: %.2f ms", cvtm.getTimeMilli());
         cv::putText(im, timeLabel, cv::Point(0, 25), cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(0, 255, 0), 1);
 
-        draw(im, fr.faces, rfactor, &fr.measured);
+        // legend：身份分数是对**整个库取 max**，所以它与库大小有关、不是概率、不同库之间不可比
+        // （同一个 0.20 阈值在 610 人库里 99.7% 误识）。判定线与库人数不写在画面上，这个数就
+        // 会被当成概率读 —— 正是"分数看起来正常所以没事"那个故障形状的另一半。
+        const std::string legend = identity
+            ? cv::format("box number = best match cosine, match if >= %.2f  |  gallery %d",
+                         cfg.recogn_thresh, static_cast<int>(gallery.size()))
+            : std::string("box number = YuNet detection confidence");
+        cv::putText(im, legend, cv::Point(0, im.rows - 12), cv::FONT_HERSHEY_SIMPLEX, 0.5,
+                    cv::Scalar(200, 200, 200), 1);
+
+        draw(im, fr.faces, rfactor, &fr.measured, &texts);
 
         cvtm.reset();
         cv::imshow(title, im);

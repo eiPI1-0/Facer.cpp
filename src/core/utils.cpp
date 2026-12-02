@@ -51,7 +51,8 @@ void nms(std::vector<Face>& dets,
 void draw(cv::Mat& img,
           const std::vector<Face>& faces,
 	  const int rfactor,
-          const std::vector<char>* measured) {
+          const std::vector<char>* measured,
+          const std::vector<std::string>* text) {
 
     const int thickness = 2;
     const cv::Scalar bbox_color = {  0, 255,   0};   // 有检测支撑
@@ -76,17 +77,32 @@ void draw(cv::Mat& img,
                       point2f2point(faces[i].bbox.bottom_right, rfactor),
                       predicted ? pred_color : bbox_color,
                       predicted ? thickness - 1 : thickness);
-        // put score by the corner of bbox
-        std::string str_score = std::to_string(faces[i].score);
-        if (str_score.size() > 6) {
-            str_score.erase(6);
+        // 框角那一行字：调用方给了 text 就用给的，没给就打检测置信度（旧行为）。
+        // "这行字是什么意思"故意不在 core 里决定 —— 它不认识身份分数，只负责按 rfactor
+        // 把检测坐标映射上屏（见 utils.hpp 的说明）。
+        std::string label;
+        if (text && i < text->size()) {
+            label = (*text)[i];
+        } else {
+            label = std::to_string(faces[i].score);
+            if (label.size() > 6) {
+                label.erase(6);
+            }
         }
-        cv::putText(img,
-                    str_score,
-                    point2f2point(faces[i].bbox.top_left, rfactor, true),
-                    cv::FONT_HERSHEY_DUPLEX,
-                    0.5, // Font scale
-                    text_color);
+        if (!label.empty()) {
+            cv::Point org = point2f2point(faces[i].bbox.top_left, rfactor, true);
+            // 贴在右边缘上的脸：长标签会被画布裁掉后半截 —— 不报错，只是看不见。
+            // 超界就整行左移贴右边（框本身不动，只有文字挪），永远画不满也不画到框外去。
+            int base = 0;
+            const int tw = cv::getTextSize(label, cv::FONT_HERSHEY_DUPLEX, 0.5, 1, &base).width;
+            if (org.x + tw > img.cols) org.x = std::max(0, img.cols - tw);
+            cv::putText(img,
+                        label,
+                        org,
+                        cv::FONT_HERSHEY_DUPLEX,
+                        0.5, // Font scale
+                        text_color);
+        }
         // draw landmarks
         const int radius = 2;
         cv::circle(img, point2f2point(faces[i].landmarks.left_eye, rfactor),    radius, landmarks_color[0], thickness);

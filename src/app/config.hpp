@@ -97,6 +97,16 @@ struct PipelineConfig {
     // 加回来 —— 镜像不找回丢掉的像素，只把缺口挪到窗口另一侧（模型对镜像本就近乎不变，
     // self vs self-flip cosine 0.97/0.98）。贴边人脸的旋钮只有 align.border。
 
+    // 框上那个数字打的是哪个分数：identity（默认，身份分数）| detector（检测置信度）。
+    // 两个分数都是每帧已经算出来的：身份分数 = gallery.best_match 填的 sim（它在低于
+    // 阈值时也照填最高的那个，所以"未匹配"也有数字可打），检测置信度 = Face::score。
+    // 所以换到 identity 不多一次 forward：实测 8 脸时所有文字合计 0.05 ms，而提特征是
+    // 4.47 ms/脸 —— 差两个量级。
+    // 语义上的坑（进 docs、不靠代码洗）：身份分数是对**整个库取 max**，与库大小相关，
+    // 不同库之间不可比（同一个阈值 0.20 在 610 人库里 99.7% 误识，0.45 才压到 1.3%）。
+    // 所以画面上必须同时给出判定线（见 cli/demo.cpp 的 legend），而不是把分数洗得像概率。
+    std::string display_label = "identity";
+
     // 后端
     std::string backend = "cpu";  // cpu | cuda | openvino
     int batch_mode = 0;           // 0=按后端自动, 1=强制 batch, -1=强制逐张

@@ -110,7 +110,35 @@ frame until you press `Esc`, instead of exiting immediately.
 ```
 
 A display is required (`cv::imshow`); on a headless machine use `xvfb-run` or an `Xvfb`
-display. Model/data paths are relative to the working directory, so by default run the
+display.
+
+**What the window draws.** One line of text per box, plus one legend line:
+
+```
+alice 0.9987          box = tracked face (thin orange box = carried by the tracker, no
+? 0.3012                detection behind it this frame; its label is the last measured one)
+Inference time: <detect + embed> ms
+box number = best match cosine, match if >= 0.45  |  gallery 3
+```
+
+- The number on the box is the **identity** score by default (`display.label: detector` puts
+  YuNet's confidence there instead). It is the same number `identify` and the HTTP/MCP shells
+  decide on — `recognize_frame` goes through the same `Gallery::best_match`, and `best_match`
+  fills the best score even when it *rejects* the match, which is why a `?` face still shows how
+  close it was. Showing it instead of the detection confidence costs nothing: measured 0.05 ms for
+  all labels at 8 faces, against 4.47 ms to embed one face.
+- The legend is not decoration. The identity score is a **max over the whole gallery**, so 0.60 in a
+  3-person gallery and 0.60 in a 610-person gallery are not the same statement (the same 0.20 threshold
+  means 99.7% false accepts at N=610 and ~1.3% at N=3). Written out next to the number is cheaper than
+  pretending it is a probability.
+- Carried (predicted) boxes keep the last *measured* label and score for at most `tracker.max_lost`
+  frames and are never re-embedded — predicted landmarks are fine to draw and garbage to embed.
+- Numbers are only comparable **within one path**: for a file source the window decodes through
+  `cv::VideoCapture` (FFmpeg) while `identify`/`compare` use `cv::imread`. On the docs' `meir.jpg`
+  those decoders differ by mean 1.23 / max 97 per channel over 88% of pixels, and the same photo
+  self-matches 1.000000 through `imread` and 0.998732 through the window's path. Not a bug in either —
+  do not chase a demo score that disagrees with `identify`.
+ Model/data paths are relative to the working directory, so by default run the
 binary from `build/`; set `paths.root` (in a config file or with `--set`) to anchor them
 elsewhere (see [Configuration](configuration.md#configuration)).
 
