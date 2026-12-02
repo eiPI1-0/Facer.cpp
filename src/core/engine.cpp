@@ -33,7 +33,17 @@ Detector::Detector(const std::string& model_path, cv::Size input_shape,
             CV_Error(cv::Error::StsBadArg, "Detector: empty detector output name");
         }
     }
-    head = make_detector_head(model.getLayerNames(), input_shape, output_names);
+    // 认头要匹配的是模型的**张量名**（loc/conf/iou，或 cls_8/obj_8/…）。OpenCV 4.x
+    // 里 getLayerNames() 含这些名字，但 5.x 的内置引擎会重写计算图，getLayerNames()
+    // 只剩 Conv_0/Concat_74 这类内部节点名——张量名只在 getUnconnectedOutLayersNames()
+    // 里。两个列表都喂（去重，只在加载时做一次）：4.x 保持原来的超集行为，5.x 也认得出头。
+    std::vector<cv::String> head_names = model.getUnconnectedOutLayersNames();
+    for (const auto& name : model.getLayerNames()) {
+        if (std::find(head_names.begin(), head_names.end(), name) == head_names.end()) {
+            head_names.push_back(name);
+        }
+    }
+    head = make_detector_head(head_names, input_shape, output_names);
     model.setPreferableBackend(config.backend);
     model.setPreferableTarget(config.target);
 }
@@ -133,7 +143,9 @@ cv::Mat fit_similarity(const std::array<cv::Point2f, 5>& src,
         *rms_out = std::sqrt(rss / 5.0);
     }
 
-    return (cv::Mat_<double>(2, 3) << a, -b, tx, b, a, ty);
+    // OpenCV 5 删掉了 `cv::Mat_<T>(rows, cols) << v, v, ...` 这个逗号初始化器。
+    // Matx 在两代 API 里都在，转成 Mat 后就是同一个 CV_64F 2x3 连续矩阵（数值逐位不变）。
+    return cv::Mat(cv::Matx23d(a, -b, tx, b, a, ty));
 }
 
 }  // namespace
