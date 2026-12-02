@@ -6,6 +6,18 @@ than a strict versioning scheme.
 
 ## Unreleased
 
+### Added
+
+- **A/B harness 现在也能换 embedder（`tests/augmentation_ab.cpp`）。** 位置参数一字不改仍然成立
+  （`<det_model> <det_w> <det_h> [data_dir]`），新增 `--embedder=` / `--embed-input=<WxH>` /
+  `--embed-range=<lo>:<hi>|signed_unit|zero_unit|raw_pixels` / `--embed-swaprb=0|1`。喂法走
+  `FeatureExtractor` 的**构造参数**（与生产路径同一个理由：注册发生在构造里），对齐窗口跟着
+  embedder 的输入尺寸走（生产里是 `extractor.inputSize()`）。结果里多了特征维数与成功提取数；
+  within 与 between 同时接近 1 时显式警告（喂错输入区间不报错，只把两个均值一起推高），
+  margin < 0.30 提示“要么不是人脸识别模型，要么预处理不对”；未知 flag / 坏 range 硬停。
+  实测：默认约定下 mobilefacenet `+0.7418 / −0.0225 / +0.7642`（= 当前基线，与改动前同一组数字）；
+  `--embed-range=raw_pixels` 把它打成 within +0.987 / between +0.959 并触发警告 —— 警告会自己响。
+
 ### Fixed
 
 - **OpenCV 5 的两处兼容修复。5.1.0 下 `make` 干净、`ctest` 6/6、fused 头 `alice` 自匹配 1.0000、
@@ -39,6 +51,18 @@ than a strict versioning scheme.
   旧 4.13 build 只链后者；**这一条没钉死**（要钉得同时持有两代二进制逐像素 diff `imread`）。可参照的是
   同一个 build 里只换解码路径（ffmpeg 重编码成无损 PNG）：自匹配 1.0000 → 0.9988、跨人 cosine → −0.0219，
   即 1e-3 这个尺度本来就在解码器的敏感区里。
+- **换 embedder 的 1:1 A/B**（OpenCV 5.1、fused yunet 160×120、`data/` 3 身份 × 13 变体 = 39 个特征，
+  234 身份内对 / 507 跳身份对，seed 12345；within / between / margin）：mobilefacenet
+  `+0.7418 / −0.0225 / +0.7642`、edgeface_xs_gamma_06 `+0.6921 / +0.0122 / +0.6799`、
+  LVFace-T_Glint360K `+0.6746 / +0.0267 / +0.6478`、edgeface_xxs `+0.6558 / +0.0966 / +0.5592`。
+  每个模型都试了 `raw_pixels`（margin +0.028 / −0.003 / +0.137）与 `swap_rb=0`（+0.524 / +0.674 /
+  +0.591），均不如默认约定，所以这个对照是公平的。**结论：没有换 embedder 的依据。**
+  只看 `compare` 的陌生人对 cosine 时 edgeface_xxs 反而更好（−0.12 vs −0.03），加上身份内维度它就
+  输掉 0.20 个 margin —— 陌生人分数低不等于 separability 好。
+- **augmentation 基线 `0.845 / −0.029 / 0.874` 在当前 `data/` 上复现不出来**，因为 warp 抽样跟着身份集变
+  （`data/` 现在只剩三个身份）：同一 seed、同一模型，身份集 3→2 人就 margin `+0.764 → +0.717`。
+  这台机现在可比的 mobilefacenet 基线是 **`+0.7418 / −0.0225 / +0.7642`**；只能与“同一身份集重跑
+  同一 generator”的基线比。
 - 因此：README / docs 里现有数字（`compare -0.028715`、self `1.0000`、LFW/EER/FAR 表、`0.93 / 4.47 ms`、
   augmentation `0.845 / -0.029 / 0.874`）都是 OpenCV 4.13 上量的，切到 5 会在 1e-3 与零点几 ms 尺度上漂。
   要么标注 measured with OpenCV 4.13，要么在 5 上重跑 `evaluate` + augmentation harness 刷表。

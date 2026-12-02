@@ -1,22 +1,36 @@
 // Augmentation A/B harness (PLAN.md D7).
 //
-// 给定一个检测器（模型路径 + 输入尺寸），对 data/ 里每个身份的注册照片做：
-//   1. 检测人脸，5-点相似变换对齐到 112×112（ArcFace 参考模板）
+// 给定一个检测器（模型路径 + 输入尺寸）和一个 embedder，对 data/ 里每个身份的注册照片做：
+//   1. 检测人脸，5-点相似变换对齐到 embedder 的输入尺寸（ArcFace 模板，默认 112×112）
 //   2. 生成 12 个扭曲变体（±25° 旋转、0.85–1.15 缩放、微平移、亮度 ±40）
-//   3. MobileFaceNet 提取每张变体的 512-d 特征
+//   3. 用 embedder 提取每张变体的特征
 //   4. 统计同身份内 cosine 均值 vs 跨身份 cosine 均值，margin = 内 - 跨
 //
 // 用 true cosine（a·b/(‖a‖‖b‖)），不依赖 CosSimilarity::similarity 的
 // "stored 侧已 unit-norm" 假设。mt19937 seed 12345 保证可复现。
 //
+// embedder 也是参数，因为**换 embedder 时必须同时换喂法**：`EmbedderPreprocess`
+// 喂错区间不会报错，只会让 within 和 between 一起塌到 +0.9x（见 docs/models.md
+// #swapping-the-embedder 那张 SFace 表）。所以这里把三条旋钮都开成 flag，
+// 而不是假设人人都用 ArcFace 约定。塌缩会在结尾显式警告。
+//
 // 用法:
 //   augmentation_ab <det_model> <det_w> <det_h> [data_dir]
+//                   [--embedder=<path>]
+//                   [--embed-input=<WxH>]            默认 112x112（= 对齐窗口大小）
+//                   [--embed-range=<lo>:<hi>|signed_unit|zero_unit|raw_pixels]
+//                   [--embed-swaprb=0|1]
 //
 // 示例:
-//   augmentation_ab models/yunet_120x160.onnx 160 120   # fused 默认
+//   augmentation_ab models/yunet_120x160.onnx 160 120   # fused 检测器 + MobileFaceNet
 //   augmentation_ab models/face_detection_yunet_2023mar.onnx 320 320  # per-level
+//   augmentation_ab models/yunet_120x160.onnx 160 120 data/ \
+//       --embedder=models/edgeface_xxs.onnx                     # 同一约定换模型
+//   augmentation_ab models/yunet_120x160.onnx 160 120 data/ \
+//       --embedder=models/sface.onnx --embed-range=raw_pixels   # 换模型也换喂法
 //
-// 预期输出（fused 基线，来自 AGENTS.md）：within ≈0.845, between ≈−0.029, margin ≈0.874
+// 预期输出（fused 基线 + MobileFaceNet，来自 AGENTS.md）：
+//   within ≈0.845, between ≈−0.029, margin ≈0.874
 
 #include <cmath>
 #include <cstdio>
@@ -87,17 +101,26 @@ struct ABResult {
     double between_mean = 0.0;
     double margin = 0.0;
     int n_within = 0, n_between = 0;
+    int dim = 0;      // 特征维数：不是 128/512 就说明这模型不是人脸 embedder
+    int n_feat = 0;   // 成功提取的变体数（=0 时上面三个数全是 0，别当结论）
 };
 
+// 提前退出时用的空结果（调用方会把它当成“未测成”而不是 0 分）。
+ABResult r_empty() { return ABResult{}; }
+
 ABResult run_ab(const std::string& det_model, int det_w, int det_h,
-                const std::string& data_dir) {
+                const std::string& data_dir, const std::string& emb_model,
+                cv::Size emb_size, const EmbedderPreprocess& pre) {
     DNNConfig cfg = DNNConfig::cpu();
     Detector detector(det_model, {det_w, det_h}, 0.6f, 0.3f, 750, cfg);
-    FeatureExtractor extractor("models/mobilefacenet.onnx", {112, 112}, cfg);
+    // 预处理是构造参数（与生产路径同一个理由）：变体特征与对齐窗口必须同源。
+    FeatureExtractor extractor(emb_model, emb_size, cfg, pre);
 
     // 每人：所有变体的特征向量
     std::vector<std::vector<cv::Mat>> per_person_feats;
     std::vector<std::string> person_names;
+    int total_feats = 0;
+    int dim_observed = 0;
 
     for (const auto& entry : fs::directory_iterator(data_dir)) {
         if (!entry.is_directory()) continue;
@@ -112,18 +135,30 @@ ABResult run_ab(const std::string& det_model, int det_w, int det_h,
             std::vector<Face> dets = detector.detect(img);
             if (dets.empty()) continue;
 
-            // 取第一张检测到的人脸对齐
-            cv::Mat aligned = align_detection(img, dets[0], {det_w, det_h}, {112, 112},
+            // 取第一张检测到的人脸对齐（对齐窗口 = embedder 输入尺寸，
+            // 与 extract_face_feature(s) 的约定一致：那里是 extractor.inputSize()）
+            cv::Mat aligned = align_detection(img, dets[0], {det_w, det_h}, emb_size,
                                               cv::BORDER_CONSTANT);
             if (aligned.empty()) continue;
 
             auto variants = warp_variants(aligned, 12);
             for (const auto& v : variants) {
-                cv::Mat feat = extractor.extract(v);
-                if (!feat.empty()) person_feats.push_back(std::move(feat));
+                cv::Mat feat;
+                try {
+                    feat = extractor.extract(v);
+                } catch (const cv::Exception& e) {
+                    // 输入尺寸与图不符时 OpenCV 会抛：在这里直接停下比继续统计出
+                    // 一堆 0 有用（embedder 的 input_shape 必须与图一致或用 --embed-input）
+                    std::fprintf(stderr, "extract failed: %s\n", e.what());
+                    return r_empty();
+                }
+                if (feat.empty()) continue;
+                if (dim_observed == 0) dim_observed = (int)feat.total();
+                person_feats.push_back(std::move(feat));
             }
         }
 
+        total_feats += (int)person_feats.size();
         if (!person_feats.empty()) {
             per_person_feats.push_back(std::move(person_feats));
             person_names.push_back(person);
@@ -159,6 +194,8 @@ ABResult run_ab(const std::string& det_model, int det_w, int det_h,
     }
 
     ABResult r;
+    r.dim = dim_observed;
+    r.n_feat = total_feats;
     r.within_mean = within_n ? within_sum / within_n : 0.0;
     r.between_mean = between_n ? between_sum / between_n : 0.0;
     r.margin = r.within_mean - r.between_mean;
@@ -170,35 +207,112 @@ ABResult run_ab(const std::string& det_model, int det_w, int det_h,
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    if (argc < 4) {
+    // 位置参数不变（<det_model> <det_w> <det_h> [data_dir]），新增的都是 --flag，
+    // 这样旧的调用形式一字不改仍然成立。
+    auto usage = [argv] {
         std::fprintf(stderr,
                      "Usage: %s <det_model> <det_w> <det_h> [data_dir]\n"
+                     "         [--embedder=<path>] [--embed-input=<WxH>]\n"
+                     "         [--embed-range=<lo>:<hi>|signed_unit|zero_unit|raw_pixels]\n"
+                     "         [--embed-swaprb=0|1]\n"
                      "  Example: %s models/yunet_120x160.onnx 160 120\n"
-                     "           %s models/face_detection_yunet_2023mar.onnx 320 320\n",
+                     "           %s models/yunet_120x160.onnx 160 120 data/ "
+                     "--embedder=models/edgeface_xxs.onnx\n",
                      argv[0], argv[0], argv[0]);
-        return 1;
+    };
+
+    std::vector<std::string> pos;
+    std::string emb_model = "models/mobilefacenet.onnx";
+    cv::Size emb_size{112, 112};
+    EmbedderPreprocess pre = EmbedderPreprocess::signed_unit();
+
+    auto take_flag = [argv](int i, const char* name, std::string& out) {
+        std::string p = std::string(name) + "=";
+        std::string a = argv[i];
+        if (a.rfind(p, 0) != 0) return false;
+        out = a.substr(p.size());
+        return true;
+    };
+
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i], v;
+        if (a == "-h" || a == "--help") { usage(); return 1; }
+        if (take_flag(i, "--embedder", v)) {
+            emb_model = v;
+        } else if (take_flag(i, "--embed-input", v)) {
+            int w = 0, h = 0;
+            if (std::sscanf(v.c_str(), "%dx%d", &w, &h) != 2 || w <= 0 || h <= 0) {
+                std::fprintf(stderr, "bad --embed-input: %s (期望 WxH，如 112x112)\n", v.c_str());
+                return 2;
+            }
+            emb_size = {w, h};
+        } else if (take_flag(i, "--embed-range", v)) {
+            if (v == "signed_unit")      pre = EmbedderPreprocess::signed_unit();
+            else if (v == "zero_unit")   pre = EmbedderPreprocess::zero_unit();
+            else if (v == "raw_pixels")  pre = EmbedderPreprocess::raw_pixels();
+            else {
+                float lo = 0, hi = 0;
+                if (std::sscanf(v.c_str(), "%f:%f", &lo, &hi) != 2) {
+                    std::fprintf(stderr, "bad --embed-range: %s (期望 lo:hi 或预设名)\n", v.c_str());
+                    return 2;
+                }
+                pre.lo = lo; pre.hi = hi;
+            }
+        } else if (take_flag(i, "--embed-swaprb", v)) {
+            pre.swap_rb = (v == "1" || v == "true");
+        } else if (a.rfind("--", 0) == 0) {
+            std::fprintf(stderr, "unknown flag: %s\n", a.c_str());
+            usage();
+            return 2;
+        } else {
+            pos.push_back(a);
+        }
     }
 
-    std::string det_model = argv[1];
-    int det_w = std::atoi(argv[2]);
-    int det_h = std::atoi(argv[3]);
-    std::string data_dir = (argc > 4) ? argv[4] : "data/";
+    if (pos.size() < 3) { usage(); return 1; }
+    if (!pre.valid()) {
+        std::fprintf(stderr, "embed-range 必须满足 hi > lo（got lo=%g hi=%g）\n",
+                     (double)pre.lo, (double)pre.hi);
+        return 2;
+    }
+
+    const std::string& det_model = pos[0];
+    const int det_w = std::atoi(pos[1].c_str());
+    const int det_h = std::atoi(pos[2].c_str());
+    const std::string data_dir = (pos.size() > 3) ? pos[3] : std::string("data/");
 
     std::printf("=== Augmentation A/B ===\n");
     std::printf("Detector: %s (%dx%d)\n", det_model.c_str(), det_w, det_h);
     std::printf("Data dir: %s\n", data_dir.c_str());
-    std::printf("Embedder: models/mobilefacenet.onnx (112x112, 512-d)\n");
+    std::printf("Embedder: %s (%dx%d), preprocess: 0->%g / 255->%g, swap_rb=%d\n",
+                emb_model.c_str(), emb_size.width, emb_size.height,
+                (double)pre.lo, (double)pre.hi, pre.swap_rb ? 1 : 0);
     std::printf("Warp seed: 12345, 12 warps + original per identity\n\n");
 
-    ABResult r = run_ab(det_model, det_w, det_h, data_dir);
+    ABResult r = run_ab(det_model, det_w, det_h, data_dir, emb_model, emb_size, pre);
 
     std::printf("\n=== Result ===\n");
+    std::printf("feature dim                 : %d\n", r.dim);
+    std::printf("variant embeddings          : %d\n", r.n_feat);
     std::printf("within-identity mean cosine : %+.6f (%d pairs)\n", r.within_mean,
                 r.n_within);
     std::printf("between-identity mean cosine: %+.6f (%d pairs)\n", r.between_mean,
                 r.n_between);
     std::printf("margin                      : %+.6f\n", r.margin);
+
+    // 嗂错的输入约定不会报错，只会把两个均值一起推高（SFace 表：[0,255] 下
+    // 跳人 0.010、其它约定 0.78–0.91）。不提醒就会有人拿 within≈0.99 当“效果好”。
+    if (r.n_feat == 0) {
+        std::printf("\nWARNING: 没提到任何特征 —— 上面的数字不是结果。\n");
+    } else if (r.within_mean > 0.98 && r.between_mean > 0.90) {
+        std::printf("\nWARNING: within 与 between 同时接近 1 —— 典型“输入约定喂错”的形状。\n"
+                    "         查 docs/models.md#swapping-the-embedder，换 --embed-range / --embed-swaprb 重跑。\n");
+    } else if (r.margin < 0.30) {
+        std::printf("\nNOTE: margin 很小（<0.30）——要么不是人脸识别模型，要么预处理不对。\n");
+    }
+
     std::printf("\nFused baseline (AGENTS.md): within +0.845, between −0.029, margin +0.874\n");
+    std::printf("只与同一身份集 + 同一次 warp 抽样重跑的基线比（身份集变了 warp 抽样会变）。\n");
 
     return 0;
 }
