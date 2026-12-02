@@ -44,6 +44,22 @@ than a strict versioning scheme.
   要么标注 measured with OpenCV 4.13，要么在 5 上重跑 `evaluate` + augmentation harness 刷表。
   CI 仍跑发行版 4.x，所以那些 guard 不会替你发现这件事。
 
+### Docs
+
+- **OpenCV 5.1 支持写进文档。** README 的徽章与 Requirements 改成 "OpenCV 4.x **or** 5.x"、实测机器行
+  加上 5.1.0，并指向 `docs/models.md` 新增的 "Which OpenCV version" 一节：两代都必须改的两处代码
+  （认头的张量名来源、`Matx23d`）、逐版本实测表（`compare` -0.028715 vs -0.027679、同 blob 的
+  3.7e-6）、索引戳为什么带版本，以及一处归因纠正。`docs/limitations.md` 与 `docs/architecture.md`
+  跟着指向它，不重复写数字。
+- **纠正：pinned fused export "最后一层不可靠" 是 OpenCV 4.13 经典引擎的性质，不是图的。**
+  以 onnxruntime 为参照，5.1.0 在那 6 个 stride-64 anchor 上与参照差 2e-8，4.13 差 8.2e-2（其余
+  1070 个都 ≤ 4.8e-7）。`PriorBox::decode` 的两道门仍然都要留着 —— 它们在两代里挡的是同一件事。
+  这是一张图对一个参照的探针，参照文件没留在仓里，所以记成"带配方的实测"而不是 ctest 目标。
+- **明确决定：CI 不加 OpenCV 5.x job。** 那等于每个 job 编一遍 OpenCV；5.x 这条路走手工实测
+  （README 的 "Honest about the edges" 里写明了）。
+- **顺手修一处文档陈旧：** README 与 `docs/limitations.md` 里的 "five `ctest` targets / 0.7 s" 是
+  v1.5.0 加 `preprocess` 之前写的，现在是六个 target、~0.8 s。
+
 ## v1.5.0 — 2026-12-02 — a model contract you can configure, a score you can read on screen, an index stamp that notices preprocessing
 
 ### Fixed

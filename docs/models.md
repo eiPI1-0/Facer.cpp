@@ -203,3 +203,59 @@ digest, so changing one rebuilds the index. Without that, an index built under o
 would be queried under another — the same silent-corruption failure, one layer down.
 
 ---
+
+### Which OpenCV version
+
+Built and run against **OpenCV 4.13.0 and 5.1.0** on one machine: same source, both pass
+`make && ctest` (6 targets), both recognize both detector heads, both self-match `1.0000` on the
+docs' photos, `--dump-config` byte-identical on either. There is no version knob and no
+`CV_VERSION_MAJOR` branch — the places that differ are handled once, where they touch:
+
+- **How the detector head is recognized.** The head is picked by matching the model's *tensor* names
+  (`loc`/`conf`/`iou`, or `cls_8 … kps_32`). Which list holds those tensor names is engine-specific:
+  under 4.13 they appear in `Net::getLayerNames()` *and* in `getUnconnectedOutLayersNames()`; under 5.1
+  the built-in engine rewrites the graph, `getLayerNames()` returns internal node names
+  (`Conv_0`, `Concat_74`), and only the latter list still carries the tensor names. The matcher is fed
+  the union — that is what is verified on both; either list alone is verified on only one. An
+  unrecognized head is still a hard error that names what the model exposes.
+- **The aligner's 2×3 similarity matrix.** 5.x removed the `cv::Mat_<T>(rows,cols) << v, v, …` comma
+  initializer; a `cv::Matx23d` is built instead. Measured identical — the two forms are byte-equal and
+  `warpAffine` on both returns `max|Δ| = 0`.
+- **The enrollment index notices the version.** `CV_VERSION` is part of the `gallery.idx` digest, so
+  switching OpenCV rebuilds the index instead of answering 5.x-built queries with 4.x-built features.
+  With the version left out that was completely silent: `alice` self-matched **0.9999** instead of
+  **1.0000**; adding it moved the digest `70134585…` → `96d48e02…` and the stale index was rejected.
+  One shared `gallery.idx` therefore rebuilds once per version switch — that is the fix working.
+
+What moves numerically (same source, same photos, `-O3`, CPU):
+
+| | OpenCV 4.13.0 | OpenCV 5.1.0 |
+|---|---|---|
+| `compare` alice↔bob | **-0.028715** | **-0.027679** |
+| `identify` alice self-match | 1.0000 | 1.0000 (after the index rebuilds) |
+| embedder output for one identical blob | — | max abs diff **3.7e-6** against 4.13 |
+
+So every published number here is an OpenCV-4.13 number, and it drifts at the 1e-3 level on 5.x —
+re-run `./facer evaluate` and the augmentation harness before quoting 5.x numbers. The 1e-6 network
+difference cannot explain a 1e-3 end-to-end shift; the plausible remainder is the image **decoders**
+(5.1's `imgcodecs` links `libjpeg.so.62` *and* `libjpeg.so.8`; the 4.13 build linked only the latter),
+which is **not nailed down** — the experiment that would nail it is a pixel diff of `imread` output
+across the two versions. What is nailed down: changing only the decode path *inside one build* (the
+same JPEG re-encoded losslessly by ffmpeg) moves self-match 1.0000 → 0.9988 and cross-person to
+−0.0219, so 1e-3 is decoder-sensitive territory rather than a geometry or model problem.
+
+One correction that came out of the 5.1 run: the fused export's unreliable last level
+([Limitations](limitations.md)) is a property of **OpenCV 4.13's classic engine**, not of the graph.
+Against an onnxruntime reference for one frame, 4.13 deviates **8.2e-2** on those 6 stride-64 anchors
+while staying ≤ 4.8e-7 on the other 1070; 5.1 agrees with the reference within **2e-8** there. The
+two `PriorBox::decode` gates stay load-bearing on either version — they filter garbage scores, and a
+garbage score can still forge a 0.99 while garbage `loc` yields a degenerate box. That probe is one
+image against one reference (the reference dumps are not kept in the repo), so it is a measured claim
+with a recipe, not a ctest target.
+
+CI builds against a distro OpenCV **4.x** (`libopencv-dev` on ubuntu-24.04). A 5.x job would mean
+compiling OpenCV itself in every run, so the 5.x path stays hand-verified — which is also why the
+version sits in the index digest rather than in someone's memory of which build produced which
+features.
+
+---

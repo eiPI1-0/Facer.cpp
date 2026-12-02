@@ -9,9 +9,9 @@ One dependency (<code>opencv_dnn</code>) · no dlib · no TensorFlow · no ONNX 
 <a href="https://github.com/eiPI1-0/Facer.cpp/actions/workflows/ci.yml"><img src="https://github.com/eiPI1-0/Facer.cpp/actions/workflows/ci.yml/badge.svg" alt="build: ubuntu-24.04, ctest"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache 2.0"></a>
 <img src="https://img.shields.io/badge/C%2B%2B-17-00599C.svg" alt="C++17">
-<img src="https://img.shields.io/badge/OpenCV-4.x%20%C2%B7%20dnn-5C3EE8.svg" alt="OpenCV 4.x dnn">
+<img src="https://img.shields.io/badge/OpenCV-4.x%20%C2%B7%205.1-5C3EE8.svg" alt="OpenCV 4.x and 5.1, dnn module">
 <img src="https://img.shields.io/badge/dependencies-1%20%28OpenCV%29-brightgreen.svg" alt="One dependency">
-<img src="https://img.shields.io/badge/ctest-5%20targets%20%C2%B7%200.7%20s-success.svg" alt="5 ctest targets">
+<img src="https://img.shields.io/badge/ctest-6%20targets%20%C2%B7%200.8%20s-success.svg" alt="6 ctest targets">
 <a href="https://github.com/eiPI1-0/Facer.cpp/stargazers"><img src="https://img.shields.io/github/stars/eiPI1-0/Facer.cpp?style=social" alt="Stars"></a>
 </p>
 
@@ -70,8 +70,9 @@ The accuracy belongs to the models. What this repository adds is that the number
 
 ## Quick start
 
-**Requirements:** OpenCV 4.x with the `dnn` module, a C++17 compiler, CMake ≥ 3.10. That's it.
-Tested on openSUSE Leap 16.0 with OpenCV 4.13.0, g++ 15.3, CMake 3.31.7.
+**Requirements:** OpenCV 4.x **or** 5.x with the `dnn` module, a C++17 compiler, CMake ≥ 3.10.
+That's it. Tested on openSUSE Leap 16.0 with OpenCV 4.13.0 and 5.1.0, g++ 15.3, CMake 3.31.7 —
+what actually differs between the two: [OpenCV versions](docs/models.md#which-opencv-version).
 
 ```sh
 # 1 — dependencies (pick one)
@@ -236,7 +237,8 @@ coordinates, `copyMakeBorder` on a submatrix, the cosine contract): [docs/archit
 ## Numbers
 
 This machine: 16-core x86_64, CPU only, OpenCV 4.13.0, `-O3`. Every figure is reproducible with the
-commands in this file and in `docs/`.
+commands in this file and in `docs/`. The OpenCV version is part of the measurement: the same source
+on 5.1.0 lands ~1e-3 away on the scores ([why](docs/models.md#which-opencv-version)).
 
 | pipeline cost | measured |
 |---|---|
@@ -259,13 +261,13 @@ commands in this file and in `docs/`.
 | build & checks | measured |
 |---|---|
 | clean build, `-j16` | **23 s** |
-| `ctest` (5 targets) | **0.7 s** — and no model weights needed |
+| `ctest` (6 targets) | **0.8 s** — and no model weights needed |
 | recompile after editing one subcommand | 1.4 – 1.9 s |
 
 **Prove them yourself** (three commands, no camera):
 
 ```sh
-cd build && ctest --output-on-failure        # gates, tracker, admission, evaluation, layers
+cd build && ctest --output-on-failure        # gates, tracker, admission, evaluation, preprocess, layers
 
 ./facer serve --port 8080 --workers 4 &       # both from build/
 python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive load: qps, p50/p90/p99
@@ -340,11 +342,12 @@ range. [docs/configuration.md](docs/configuration.md).
   doc examples holds two identities, one photo each (the public-domain NASA portraits, enrolled as
   `alice` and `bob`) — a regression signal, not a benchmark. There is no labeled face dataset in the
   repo; every accuracy number comes from LFW through `./facer evaluate`, run by hand.
-- **CI covers the weight-free half only.** `.github/workflows/ci.yml` builds against a distro OpenCV on
-  ubuntu-24.04 and runs the five `ctest` targets plus the config-dump and CLI guards — no weights, no
-  photos, no network, so it proves nothing about accuracy or latency. Those numbers stay hand-run
-  recipes, with their commands in the repo so a reviewer repeats them instead of trusting them. No
-  linter or formatter config.
+- **CI covers the weight-free half only, on OpenCV 4.x.** `.github/workflows/ci.yml` builds against a
+  distro OpenCV 4.x on ubuntu-24.04 and runs the six `ctest` targets plus the config-dump and CLI
+  guards — no weights, no photos, no network, so it proves nothing about accuracy or latency. Those
+  numbers stay hand-run recipes, with their commands in the repo so a reviewer repeats them instead of
+  trusting them. The 5.x path is verified the same way — built and run against 5.1.0 by hand — because
+  covering it in CI would mean compiling OpenCV itself into every job. No linter or formatter config.
 
 The complete list, with the measurements behind each: [docs/limitations.md](docs/limitations.md).
 
@@ -396,7 +399,7 @@ on an upward include, an unqualified project include, or a `src/**/*.cpp` that i
 outside it.
 
 ```sh
-cd build && ctest --output-on-failure     # 5 targets, 0.7 s, no weights required
+cd build && ctest --output-on-failure     # 6 targets, 0.8 s, no weights required
 ./facer --help                             # every command, and '--dump-config' for every knob
 ```
 

@@ -39,11 +39,21 @@ Related: [evaluation.md](evaluation.md), [models.md](models.md), [architecture.m
   `PriorBox::decode` filters those candidates out (finite score + a box that could be a face
   in this frame), so they never surface in an API. The per-level export
   (`face_detection_yunet_2023mar.onnx`) showed 0/44 forwards affected, but has never been run
-  through the augmentation harness, so it is not the default.
-- Five `ctest` targets cover the decode gates, the tracker harness, admission accounting, the
-  evaluation report, and the source layout itself (`layers`: include direction plus "every
-  `.cpp` is listed in `CMakeLists.txt`") — all without model weights, in ~0.7 s. CI
-  (`.github/workflows/ci.yml`: ubuntu-24.04 + distro `libopencv-dev`) runs exactly those five on every
+  through the augmentation harness, so it is not the default. Measured against an onnxruntime
+  reference on OpenCV 5.1.0, those 6 anchors agree within 2e-8 (4.13 deviates by 8.2e-2), so this is
+  a property of 4.13's classic engine rather than of the graph — and the gates are kept because they
+  filter garbage scores on **either** version.
+- **OpenCV major versions are supported, but they are not numerically interchangeable.** The code
+  builds and runs on 4.13.0 and 5.1.0; CI only ever compiles the distro 4.x, so the 5.x path is
+  verified by hand. Measured across the two: `compare` alice↔bob **−0.028715** vs **−0.027679** — a
+  1e-3 shift in numbers that are published elsewhere in these docs. Switching versions also rebuilds
+  the enrollment index, since the version is part of its digest. The what/why, including the
+  decoder-vs-network attribution: [Which OpenCV version](models.md#which-opencv-version).
+- Six `ctest` targets cover the decode gates, the tracker harness, admission accounting, the
+  evaluation report, the embedder preprocessing contract (`preprocess`) and the source layout itself
+  (`layers`: include direction plus "every `.cpp` is listed in `CMakeLists.txt`") — all without model
+  weights, in ~0.8 s. CI (`.github/workflows/ci.yml`: ubuntu-24.04 + distro `libopencv-dev`, i.e.
+  OpenCV **4.x**) runs exactly those six on every
   push, plus two guards a human used to eyeball — `./facer --dump-config` byte-equals
   `config.example.yml`, and `./facer compaer` is refused as an unknown subcommand. It fetches no weights
   and no photos, so there is still no CI for accuracy, latency or serving behaviour, and no lint config;
