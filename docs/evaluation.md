@@ -220,8 +220,10 @@ produced by these two commands (no weights in CI - these stay hand-run):
 
 ```sh
 # 1:N held-out: 600 sampled identities, 2 enrolled + 2 held out, both embedders
-./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600     --matched-far 0.01,0.001 --workers 10
-./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600     --set paths.embedder_model=models/mobilefacenet.onnx --workers 10
+./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600 \
+    --matched-far 0.01,0.001 --workers 10
+./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600 \
+    --set paths.embedder_model=models/mobilefacenet.onnx --workers 10
 
 # 1:1 pair protocol (the protocol published LFW accuracies use) - see the section below
 ./facer evaluate <path>/lfw --pairs <path>/pairs.txt --workers 10
@@ -250,10 +252,10 @@ drops exactly half the impostor pairs and then reports accuracy 1.0 with an empt
 Second, fold means come with the sample std: the spread across folds is +-0.01 on FAR at a fixed
 threshold, so a single fold is not a measurement.
 
-LFW is not your population: it is webcam-quality, near-frontal, and enrolled from a single
-photo per person in the second run. Treat the *shape* (how steeply FAR falls, how far 1:1 and
-1:N separate) as transferable and the absolute numbers as a floor to re-measure on your own
-photos.
+LFW is not your population: it is webcam-quality, near-frontal, one identity per person with a
+ handful of photos each, and 610 of its 5749 identities are usable for a held-out run at all.
+Treat the *shape* (how steeply FAR falls with the threshold, how far 1:1 and 1:N separate) as
+transferable and the absolute numbers as a ceiling to re-measure on your own photos.
 
 `detect_every` is the main performance/accuracy dial. Measured here (CPU, 960×720,
 one face):
