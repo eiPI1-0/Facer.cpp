@@ -155,6 +155,30 @@ EvalReport::matched_far(const std::vector<double>& target_fars) const {
     return out;
 }
 
+// 见 evaluation.hpp 的注释：这个扫描的两个坑都有实测反例，别"简化"回一次交叉相减。
+EerPoint eer_11(const ScoreDist& genuine, const ScoreDist& impostor) {
+    EerPoint out;
+    if (!genuine.count() || !impostor.count()) return out;
+    double prev_d = 0.0, prev_t = -1.0, prev_far = 0.0, prev_frr = 0.0;
+    for (int b = 0; b <= ScoreDist::kBins; ++b) {
+        const double t = -1.0 + static_cast<double>(b) * (2.0 / ScoreDist::kBins);
+        const double far = impostor.tail(t);
+        const double frr = 1.0 - genuine.tail(t);
+        const double d = frr - far;
+        if (b > 0 && (d == 0.0 || d * prev_d < 0.0)) {
+            // FAR 与 FRR 共用一个 t*：rate 才是"交叉处的率"。
+            const double w = (prev_d == d) ? 0.0 : prev_d / (prev_d - d);
+            out.thresh = prev_t + w * (t - prev_t);
+            out.rate = 0.5 * ((prev_far + w * (far - prev_far)) +
+                              (prev_frr + w * (frr - prev_frr)));
+            out.estimable = true;
+            return out;
+        }
+        prev_d = d, prev_t = t, prev_far = far, prev_frr = frr;
+    }
+    return out;
+}
+
 EvalReport evaluate_dataset(const std::vector<EvalPerson>& people,
                             const std::vector<double>& thresholds) {
     EvalReport rep;
@@ -200,23 +224,10 @@ EvalReport evaluate_dataset(const std::vector<EvalPerson>& people,
         }
     }
 
-    // EER（1:1 语义）：扫 bin 边界，找 far 与 frr 交叉处，线性插值。
-    if (rep.genuine11.count() && rep.impostor11.count()) {
-        double prev_far = 0.0, prev_frr = 0.0, prev_t = -1.0;
-        for (int b = 0; b <= ScoreDist::kBins; ++b) {
-            const double t = -1.0 + static_cast<double>(b) * (2.0 / ScoreDist::kBins);
-            const double far = rep.impostor11.tail(t);
-            const double frr = 1.0 - rep.genuine11.tail(t);
-            if (b > 0 && (frr - prev_far) * (prev_frr - far) <= 0.0) {
-                const double d0 = prev_frr - prev_far, d1 = frr - far;
-                const double w = (d0 == d1) ? 0.0 : d0 / (d0 - d1);
-                rep.eer_thresh = prev_t + w * (t - prev_t);
-                rep.eer_rate = 0.5 * ((prev_far + far) + (prev_frr + frr));
-                break;
-            }
-            prev_far = far, prev_frr = frr, prev_t = t;
-        }
-    }
+    const EerPoint eer = eer_11(rep.genuine11, rep.impostor11);
+    rep.eer_thresh = eer.thresh;
+    rep.eer_rate = eer.rate;
+    rep.eer_estimable = eer.estimable;
 
     rep.auc11 = rep.genuine11.auc(rep.impostor11);
 
@@ -272,8 +283,16 @@ std::string EvalReport::to_text(size_t gallery_n, const std::vector<double>& far
     std::snprintf(buf, sizeof buf, "max-other 1:N mean=%.4f  n=%zu\n",
                   max1n.mean(), max1n.count());
     o << buf;
-    std::snprintf(buf, sizeof buf, "EER (1:1): threshold=%.4f at rate=%.5f\n\n",
-                  eer_thresh, eer_rate);
+    // 交叉没找到就明写没找到。这里曾经是默认初始化的 0.0000/0.00000，那是本文件里
+    // 最容易被误读的一行：它看起来像"该模型零误率"。
+    if (eer_estimable) {
+        std::snprintf(buf, sizeof buf, "EER (1:1): threshold=%.4f at rate=%.5f\n\n",
+                      eer_thresh, eer_rate);
+    } else {
+        std::snprintf(buf, sizeof buf,
+                      "EER (1:1): no crossing of FAR/FRR on the %.4f bin grid - no number "
+                      "reported (not: zero error rate)\n\n", 2.0 / ScoreDist::kBins);
+    }
     o << buf;
 
     // 尺度无关的那一行：它只问"随机一对真对能不能赢过随机一个冒充对"，所以与每个

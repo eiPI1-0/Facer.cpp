@@ -73,6 +73,20 @@ struct EvalPerson {
     std::vector<std::vector<float>> probe;
 };
 
+// 等误率点（1:1 语义）。D(t) = FRR1:1(t) - FAR1:1(t)，取 0.0005 bin 网格上第一次变号，
+// FAR 与 FRR 在**同一个** t* 上插值 —— 两 bin 四值平均等价于硬假定 w=0.5，陡尾巴上会把
+// rate 拉到 2 倍高（合成尖峰对照：旧式 0.02889 vs 真值 0.01374）。
+// 交叉判定必须用同一个 bin 自己的 D：跨身份重复照片会在一个分数上堆几千对，FAR 在一个 bin
+// 内掉 0.02，相邻 bin 交叉相减的两个因子会同时翻回同号，交叉整个被吞掉（LFW 610 身份 run
+// 上就是这样把 EER 报成默认的 0.0000/0.00000，读起来像零误率）。
+// estimable=false 只表示"网格上没找到交叉"，报告必须明写，不能打印 0.0000。
+struct EerPoint {
+    double thresh = 0.0;
+    double rate = 0.0;
+    bool estimable = false;
+};
+EerPoint eer_11(const ScoreDist& genuine, const ScoreDist& impostor);
+
 // 一行阈值扫描结果。
 struct EvalRow {
     double thresh;
@@ -98,6 +112,13 @@ struct EvalReport {
 
     double eer_thresh = 0.0;   // 等误率点（FAR == FRR），1:1 语义
     double eer_rate = 0.0;
+    // 交叉点是否在 0.0005 的 bin 网格上真被找到。false 时上面两个数是"没测出来"，不是
+    // "零误率"：报告必须明写（旧实现把 LFW 610 身份 run 的 EER 报成 0.0000/0.00000）。
+    bool eer_estimable = false;
+    // 交叉点是否真的在 0.0005 的 bin 网格上被找到。false 时上面两个数是"没测出来"，
+    // 不是"零误率"：报告必须明说。旧实现在 LFW 610 身份 run 上把 edgeface_xs 的 EER
+    // 报成 threshold=0.0000 at rate=0.00000，读起来像完美模型，而网格上 FAR/FRR 在
+    // 0.20-0.25 之间明明交叉（FAR 0.028->0.008，FRR 0.019->0.022）。
     double auc11 = 0.0;        // genuine11 vs impostor11：尺度无关的模型比较
 
     std::vector<EvalRow> rows;

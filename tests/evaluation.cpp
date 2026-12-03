@@ -18,6 +18,8 @@
 //   6. AUC 与匹配-FAR 工作点（换 embedder 的唯一正确口径）：它们算错不会报错，只会把
 //      "哪个模型好"反过来。两个模型的"FAR=0 所需阈值"在同一语料上能从 0.136 到 0.346，
 //      所以在固定阈值下比通过率比的是阈值、不是模型。平手给半分（mid-rank）也在这里钉住。
+//   8. EER 扫描：尖峰 bin 会吞掉交叉（旧实现在 LFW 610 身份 run 上把 EER 报成
+//      0.0000/0.00000，读起来像零误率），rate 也不能用两 bin 四值平均（偏 2 倍）。
 //   7. 报告的 snprintf 缓冲区：128 字节时那条 measurement-resolution 说明被静默砍在半句上，
 //      表头与它粘成一行。截断不报错，只会让报告读起来像是输出坏了。
 
@@ -383,6 +385,72 @@ void check_readiness_encoding() {
           "no pairs -> resolution is null too");
 }
 
+// EER 扫描（1:1）。这个数是文档里被引用最多的一个（"LFW 上 EER≈4.1%"），而它曾经有两种
+// 说谎方式，都不报错：
+//   * 交叉判定用相邻 bin 交叉相减 -> 一个尖峰 bin（LFW 里跨身份重复照片会造成：几千对落在
+//     同一个分数上，FAR 在 0.0005 内掉 0.02）能把交叉整个吞掉，扫描走到头没结果，报告就打印
+//     默认初始值 threshold=0.0000 at rate=0.00000 —— 读起来像"零误率"。
+//   * rate 取两 bin 的四值平均（等价于硬假定 w=0.5）-> 陡尾巴上把率拉到 2 倍高。
+// 下面第二个用例就是那个尖峰形状，锁住"能测到"与"率的数量级"。
+void check_eer_scan() {
+    // (1) 解析可算的平滑交叉：genuine U[0,1]，impostor U[-1,0.5]
+    //     -> frr(t)=t，far(t)=(0.5-t)/1.5，交点 t=0.2、率 0.2。
+    {
+        ScoreDist g, im;
+        for (int i = 0; i < 1000; ++i) g.add(static_cast<float>(i) / 1000.0f);
+        for (int i = 0; i < 1000; ++i) im.add(-1.0f + 1.5f * static_cast<float>(i) / 1000.0f);
+        const EerPoint e = eer_11(g, im);
+        check(e.estimable, "a crossing on smooth distributions is found");
+        check(std::fabs(e.thresh - 0.20) < 1e-3, "EER threshold matches the analytic 0.20");
+        check(std::fabs(e.rate - 0.20) < 2e-3, "EER rate matches the analytic 0.20");
+    }
+    // (2) 尖峰：25000 个冒充对落在同一个分数上（FAR 在一个 bin 内 -0.0168）。
+    //     旧实现这里 rate=0.02889（真值的 2.1 倍）；另一形状下它整个漏掉，打印 0.0000。
+    {
+        ScoreDist g, im;
+        for (int i = 0; i < 1220; ++i) g.add(0.35f + 0.6f * ((i * 37) % 100) / 100.0f);
+        for (int i = 0; i < 17; ++i)   g.add(0.02f + 0.1f * (i % 8) / 8.0f);   // FRR ~1.4%
+        for (int i = 0; i < 800000; ++i) im.add(-0.4f + 0.6f * ((i * 31) % 1000) / 1000.0f);
+        for (int i = 0; i < 25000; ++i) im.add(0.2126f);                        // 尖峰
+        const EerPoint e = eer_11(g, im);
+        check(e.estimable, "a spike bin does not swallow the crossing");
+        check(std::fabs(e.thresh - 0.2128) < 1e-3, "the spike crossing lands on the spike");
+        check(e.rate < 0.020, "rate is not inflated ~2x by averaging across the spike bin");
+        check(e.rate > 0.010, "and not collapsed to nothing either");
+    }
+    // (3) 两个分布**同一个 bin 上都有尖峰**：这就是 LFW 610 身份 run 上把 edgeface_xs 的
+    //     EER 报成 0.0000/0.00000 的形状。重复照片在 LFW 里同时喂两个尖峰 —— 同一张图挂在两个
+    //     身份下 -> 冒充对分数≈同一个值；同一身份的两张相同照 -> 真对也堆在同一个分数上。
+    //     此时 FAR 在一个 bin 内从 0.029 掉到 0、FRR 从 0.020 跳到 0.035：交叉整个落在这一格里，
+    //     旧的"相邻 bin 交叉相减"两个因子同时为正 -> 判定认为没交叉，扫描一路走到顶，
+    //     报告打印默认初始值。同一个 bin 自己的 D 必然变号，所以这里必须测到 ~0.30。
+    {
+        ScoreDist g, im;
+        for (int i = 0; i < 965; ++i)  g.add(0.4f + 0.6f * ((i * 37) % 100) / 100.0f);
+        for (int i = 0; i < 20; ++i)   g.add(-0.2f + 0.25f * (i % 10) / 10.0f);
+        for (int i = 0; i < 15; ++i)   g.add(0.3000f);                    // 真对尖峰
+        for (int i = 0; i < 1000000; ++i) im.add(-0.4f + 0.4f * ((i * 31) % 1000) / 1000.0f);
+        for (int i = 0; i < 30000; ++i) im.add(0.3000f);                  // 冒充对尖峰：同一次跨越
+        const EerPoint e = eer_11(g, im);
+        check(e.estimable, "a crossing inside a double-spike bin is still found");
+        check(std::fabs(e.thresh - 0.30) < 2e-3, "and lands on the spike, not at 0");
+        check(e.rate > 0.0 && e.rate < 0.06, "with a rate on the crossing, not an unmeasured 0");
+    }
+    // (3) 空分布：没有交叉可报，字段必须说"没测出来"，两个 0 不能冒充结果。
+    {
+        ScoreDist g, im;
+        g.add(0.5f);
+        check(!eer_11(g, im).estimable, "an empty impostor set is not estimable");
+        check(!eer_11(ScoreDist{}, im).estimable, "an empty genuine set is not estimable");
+        EvalReport rep;
+        const std::string txt = rep.to_text(2);
+        check(txt.find("threshold=0.0000") == std::string::npos,
+              "the report never prints an unmeasured EER as 0.0000");
+        check(txt.find("no crossing of FAR/FRR") != std::string::npos,
+              "and it says so in words instead");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -401,6 +469,9 @@ int main() {
     check_pair_rate_to_one_n();
     std::printf("readiness / startup fields (never a bare 0 for an unmeasured tail)\n");
     check_readiness_encoding();
+
+    std::printf("EER scan (a spike bin must not swallow the crossing, nor print 0.0000)\n");
+    check_eer_scan();
 
     std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "ok", g_failures);
     return g_failures ? 1 : 0;
