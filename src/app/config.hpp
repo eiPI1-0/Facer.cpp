@@ -131,7 +131,7 @@ struct PipelineConfig {
     std::string display_label = "identity";
 
     // 后端
-    std::string backend = "cpu";  // cpu | cuda | openvino
+    std::string backend = "cpu";  // 词表见 config.cpp 的 BackendToken（六项，含 opencl/vulkan）
     int batch_mode = 0;           // 0=按后端自动, 1=强制 batch, -1=强制逐张
 
     cv::Size detector_input() const { return cv::Size(detector_input_w, detector_input_h); }

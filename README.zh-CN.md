@@ -13,7 +13,7 @@
 <img src="https://img.shields.io/badge/C%2B%2B-17-00599C.svg" alt="C++17">
 <img src="https://img.shields.io/badge/OpenCV-4.x%20%C2%B7%205.1-5C3EE8.svg" alt="OpenCV 4.x and 5.1, dnn module">
 <img src="https://img.shields.io/badge/dependencies-1%20%28OpenCV%29-brightgreen.svg" alt="One dependency">
-<img src="https://img.shields.io/badge/ctest-6%20targets%20%C2%B7%200.8%20s-success.svg" alt="6 ctest targets">
+<img src="https://img.shields.io/badge/ctest-7%20targets%20%C2%B7%200.9%20s-success.svg" alt="7 ctest targets">
 <a href="https://github.com/eiPI1-0/Facer.cpp/stargazers"><img src="https://img.shields.io/github/stars/eiPI1-0/Facer.cpp?style=social" alt="Stars"></a>
 </p>
 
@@ -260,13 +260,13 @@ pair 协议加 `--pairs <path>/pairs.txt`；两个 embedder 的列来自**同一
 | 构建与检查 | 实测 |
 |---|---|
 | 干净构建，`-j16` | **23 s** |
-| `ctest`（6 个 target） | **0.8 s** —— 且不需要任何模型权重 |
+| `ctest`（7 个 target） | **0.9 s** —— 且不需要任何模型权重 |
 | 改一个子命令后的重编译 | 1.4 – 1.9 s |
 
 **自己验一遍**（三条命令，不需要摄像头）：
 
 ```sh
-cd build && ctest --output-on-failure        # 闸门、跟踪器、准入、评估、预处理、分层
+cd build && ctest --output-on-failure        # 闸门、跟踪器、准入、评估、预处理、后端 token、分层
 
 ./facer serve --port 8080 --workers 4 &       # 两个都在 build/ 里跑
 python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、p50/p90/p99
@@ -324,8 +324,13 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
 
 - **二进制里没有 TLS，也没有反向代理。** `serve` 默认只绑 `127.0.0.1`；在它前面终止 TLS。
   `deploy/nginx` 给了示例。
-- **不对 CUDA / OpenVINO 做承诺。** token 存在、代码路径也在，但它们需要一个带那些插件的 OpenCV
-  构建；本项目开发所用的 OpenCV 两者都没有。CPU 是测过的默认。
+- **GPU 后端是被拒绝，不是被假装。** `dnn.backend` 接受
+  `cpu | cuda | openvino | opencl | opencl_fp16 | vulkan`，而"这个 OpenCV 构建有没有它"是去问
+  `cv::dnn::getAvailableTargets()`，不是抄一张硬编码的表 —— 本项目所用的 OpenCV 没有 Vulkan / CUDA /
+  OpenVINO 插件，所以那三个会直接停止运行，并说出重建需要的 CMake 开关（`-DWITH_VULKAN=ON` 等），
+  而不是背着你跑在 CPU 上。**不**承诺的是"被接受的 token 就更快"：OpenCV 5.x 的图引擎会忽略
+  backend 与 target（实测：`opencl` 与 `cpu` 的特征逐位相同、每脸代价也相同），pipeline 会在 stderr
+  上说明。CPU 是测过的默认；`backend_tokens` 这个 ctest target 钉住了词表、映射和拒绝路径。
 - **模板不加密存储。** `gallery.idx` 是明文 512 维向量加姓名，权限 `0600`；缓解手段是文件模式和
   那个能关掉缓存的开关 —— 不是一个安全承诺。
 - **没有网络传输上的注册**，MCP 里也没有注册工具。
@@ -337,7 +342,7 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
   （公有领域的 NASA 肖像，注册成 `alice` 和 `bob`）—— 那是回归信号，不是基准。仓库里没有任何带标注的
   人脸数据集；每一个准确率数字都来自 LFW，通过 `./facer evaluate` 手工跑出。
 - **CI 只覆盖不需要权重的那一半，且在 OpenCV 4.x 上。** `.github/workflows/ci.yml` 在 ubuntu-24.04 上
-  对发行版的 OpenCV 4.x 构建，跑那六个 `ctest` target 外加配置 dump 和 CLI 两个守卫 —— 没有权重、
+  对发行版的 OpenCV 4.x 构建，跑那七个 `ctest` target 外加配置 dump 和 CLI 两个守卫 —— 没有权重、
   没有照片、没有网络，所以它不证明任何关于准确率或延迟的事。那些数字保持手工跑的形式，命令留在仓库里，
   让审核者去重复它而不是相信它。5.x 那条路径也用同样的方式验证 —— 手工对 5.1.0 构建并运行 —— 因为
   在 CI 里覆盖它意味着每个 job 都要把 OpenCV 自己编一遍。没有 linter 或格式化配置。
@@ -390,7 +395,7 @@ src/common → src/core → src/app → src/serve → src/cli        (src/main.c
 让构建失败。第 0–3 层共用一个 `facer` 命名空间；只有 `src/cli/` 和入口点在外面。
 
 ```sh
-cd build && ctest --output-on-failure     # 6 个 target，0.8 s，不需要权重
+cd build && ctest --output-on-failure     # 7 个 target，0.9 s，不需要权重
 ./facer --help                             # 所有命令；'--dump-config' 给出所有旋钮
 ```
 

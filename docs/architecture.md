@@ -33,7 +33,7 @@ header would export the whole namespace to every includer.
 
 | Path | Role |
 |---|---|
-| `tests/` | `ctest` targets — `decode_gates`, `tracker_scenarios`, `admission`, `evaluation` — plus the `augmentation_ab` harness (needs `models/` and `data/`, so it is not in `ctest`); the fifth target, `layers`, is the script below |
+| `tests/` | `ctest` targets — `decode_gates`, `tracker_scenarios`, `admission`, `evaluation`, `preprocess`, `backend_tokens` — plus the `augmentation_ab` harness (needs `models/` and `data/`, so it is not in `ctest`); the fifth target, `layers`, is the script below |
 | `scripts/check_layers.py` | the `layers` test: include direction above, and every `.cpp` under `src/` listed in `CMakeLists.txt` |
 | `third_party/httplib.h` | vendored cpp-httplib v0.15.3 (header-only, pthread only), reached through the `facer_httplib` INTERFACE target so its two compile-time limits cannot drift per target |
 

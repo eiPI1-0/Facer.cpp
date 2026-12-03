@@ -26,6 +26,41 @@ than a strict versioning scheme.
 
 ### Added
 
+- **`dnn.backend` 扩到六项，并且"这个 OpenCV 构建没有它"从此硬停：
+  `cpu | cuda | openvino | opencl | opencl_fp16 | vulkan`。** 起因是"vulkan 没编进 OpenCV，但我们得
+  支持它，以后再编一个 vulkan 版的"。四件事：
+
+  1. **词表只有一处。** `src/app/config.cpp` 里的 `BackendToken` 表是 token →
+     (`cv::dnn::Backend`, `cv::dnn::Target`) 的唯一来源：`knobs()` 的注释、`validate_config` 的报错、
+     demo 的位置参数（`./facer 0 vulkan`）、以及 `/readyz` 与 `model` JSON 里的后端名都从它生成。
+     `src/app/api.cpp` 里旧的那条 `if/else` switch 已删 —— 它比新词表少 `opencl*` 两项，正是"两处词表
+     已经不同"的事故形状（`dnn_config_from_name("opencl")` 以前会把 `opencl` 当 `cpu` 用而不报错）。
+  2. **支持与否问 OpenCV，不写死。** 启动时核对 `cv::dnn::getAvailableTargets(backend)` 里有没有那一对
+     (backend,target)。本机 OpenCV 5.1.0 的回答：`OPENCV → [CPU, OPENCL, OPENCL_FP16, OPENCL_BASE]`、
+     `VKCOM → []`、`CUDA → []`、`OPENVINO → []`。因此 `vulkan` 在这里直接拒绝并说出需要什么
+     （`-DWITH_VULKAN=ON`，或换一台有可用 Vulkan 设备的机器；5.1.0 的 `DNN_BACKEND_VKCOM` 自己带
+     `@deprecated` 标记），而以后编一个带 Vulkan 的 OpenCV 时**同一个 token 自动生效，代码不动**。
+     `dnn.backend` 不是 `Gallery::source_stamp` 的一部分，所以换后端不会白白重建 `gallery.idx`。
+  3. **被引擎忽略的 target 要说出来。** OpenCV 5.x 的图引擎忽略 backend/target：
+     `setPreferableBackend` 返回 `StsNotImplemented` 并打一行 `CV_LOG_WARNING`（头文件里那句
+     "Targets are not supported by the new graph engine for now"），然后照常往下跑 —— 实测过：5.1.0 上
+     `cuda` 只打一行警告就在 CPU 上继续，而且 CPU 与 OPENCL 的特征**逐位相同**。隔离 forward 的中位数
+     （EdgeFace-XS，40 次）：CPU 5.25 / OPENCL 5.19 / OPENCL_BASE 5.24 / OPENCL_FP16 5.23 /
+     VKCOM 5.24 ms，`OPENCL` 与 `OPENCL_BASE` 在 OpenCL 构建上也是同一速度（这层没有图编译器，一次
+     内核调用对应一个算子，所以别指望 ocl4dnn 的加速）。现在这种情况会打一行 `warning:` 说明版本与
+     原因，而不是无声地让你把一次 CPU 运行当 GPU 成绩。
+  4. **不静默降级。** 这个构建提供不了的 token 由 `dnn_config_from_name` 抛 `cv::Exception`
+     （`StsNotImplemented`）：identify 报成 stdout 上的 JSON + 退出码 3，serve / mcp / demo 报成
+     `Fatal:` + 退出码 -1。选 `cv::Exception` 是刻意的 —— 这三处出口 catch 的都是它；换成
+     `std::exception` 就等于要求 7 个外壳各自加一个 catch，漏一个的现场是 `terminate()`/SIGABRT
+     （加闸门之前实测就是这个现场）。
+
+  新 ctest target `backend_tokens`（不需要权重，0.14 s）钉住：六项词表、每个 token 的 (backend,target)
+  映射（`opencl` 是 OPENCV backend 的 target，`vulkan` 是独立 backend）、"我们的支持判断必须与
+  `getAvailableTargets` 一致"、以及不可用必须抛。变异验证：`dnn_backend_supported` 写死成 `true` →
+  4 条失败；删掉那条能力闸门 → 1 条失败。ctest 从 6 个 target 到 **7 个**（0.95 s）；
+  `--dump-config` 的注释随之重生成（`config.example.yml` 与 dump 仍然逐字节相同）。
+
 - **中文 README：`README.zh-CN.md`。** 与英文版逐节对应（同样的表、同样的数字、同样的代码块；命令与路径
   不翻译），两份文件开头各一行语言切换。这是一条维护契约而不是一次性翻译：**任何一个实测数字现在是两处**，
   改动必须在同一个 commit 里改两遍；`docs/` 与 `CHANGELOG.md` 保持英文，所以中文页链接到英文深挖文档，

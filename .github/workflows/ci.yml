@@ -2,9 +2,10 @@ name: build
 
 # What this workflow can and cannot prove.
 #
-# It builds the binary against a distro OpenCV and runs the five `ctest` targets — the checks
+# It builds the binary against a distro OpenCV and runs the seven `ctest` targets — the checks
 # that need **no model weights, no photos and no network**. That covers the decode gates, the
-# tracker scenarios, admission accounting, the evaluation report and the source-layout guard,
+# tracker scenarios, admission accounting, the evaluation report, the embedder input contract,
+# the dnn.backend token table and its capability gate, and the source-layout guard,
 # plus two things a human would otherwise check by hand: `--dump-config` still equals
 # `config.example.yml`, and the CLI still refuses an unknown subcommand.
 #
@@ -65,7 +66,7 @@ jobs:
       - name: Build
         run: cmake --build build -j"$(nproc)"
 
-      - name: ctest — 5 targets, no weights needed
+      - name: ctest — 7 targets, no weights needed
         working-directory: build
         run: ctest --output-on-failure
 

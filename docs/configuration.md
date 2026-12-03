@@ -44,6 +44,14 @@ How bad input is handled, deliberately:
 | missing data dir | warning (`no one will be recognized`) |
 | bad backend or missing model file | readable `Fatal: …`, non-zero exit — not a core dump |
 
+**Backends.** `dnn.backend` takes `cpu | cuda | openvino | opencl | opencl_fp16 | vulkan`, and which
+of those this OpenCV can run is checked against `cv::dnn::getAvailableTargets()` at startup: a token
+the build does not offer stops the run with the reason (and the CMake flag that would provide it)
+instead of running on CPU behind your back. Note the OpenCV 5.x caveat — its graph engine ignores
+backend/target, so even an offered non-CPU token executes on CPU there (measured: bit-identical
+features, identical latency); the pipeline warns once rather than letting you benchmark that.
+Detail and the measurements: [Interfaces → demo](interfaces.md#demo--the-interactive-window).
+
 **Paths.** Relative `paths.*` values are resolved against `paths.root`, which defaults to
 the **working directory** — so a config file that only changes thresholds never moves your
 assets. Anchoring is explicit; say so in the file:

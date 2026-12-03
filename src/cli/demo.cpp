@@ -130,17 +130,11 @@ FrameOut recognize_frame(Recognizer& rec,
     return out;
 }
 
-// 后端名 -> 后端配置。合法性已由 validate_config 保证，这里只做映射。
-DNNConfig make_dnn_config(const std::string& backend) {
-    if (backend == "cuda") return DNNConfig::cuda();
-    if (backend == "openvino") return DNNConfig::openvino();
-    return DNNConfig::cpu();
-}
-
-
 // 建流水线 + 跑循环。异常（模型读盘失败、后端不可用）由 main 的 catch 统一兜住。
 int run_pipeline(const PipelineConfig& cfg, const std::string& source) {
-    const DNNConfig dnn_config = make_dnn_config(cfg.backend);
+    // token -> 引擎配置：只有 api.cpp 那一张词表/一个转换点（以前这里另有一份三行三元，
+    // 与 api.cpp 的那份必须手抄一致）。不可用的后端在这里抛错，消息里带这个构建真实提供了什么。
+    const DNNConfig dnn_config = dnn_config_from_name(cfg.backend);
     const Size img_shape = cfg.detector_input();
     const Size display_shape = cfg.display_shape();
     const int rfactor = cfg.rfactor;
@@ -302,7 +296,7 @@ int run_demo(int argc, char *argv[])
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
-        if (arg == "cpu" || arg == "cuda" || arg == "openvino") {
+        if (dnn_backend_known(arg)) {
             overrides.emplace_back("dnn.backend", arg);
         } else if (arg == "batch") {
             overrides.emplace_back("dnn.batch_mode", "1");
@@ -407,7 +401,7 @@ int run_demo(int argc, char *argv[])
     try {
         return run_pipeline(cfg, source);
     } catch (const cv::Exception& e) {
-        // 模型文件缺失、后端没编进 OpenCV（本机既无 cuda 也无 openvino 插件）都会抛
+        // 模型文件缺失、或后端没编进这个 OpenCV（本机无 cuda / openvino / vulkan 插件）都会抛
         // cv::Exception。配置项让这些变成用户可犯的错，所以要报清原因而非 core dump。
         std::cerr << "Fatal: " << e.what() << std::endl;
         return -1;

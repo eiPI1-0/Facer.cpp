@@ -135,6 +135,13 @@ if(FACEREC_BUILD_TESTS)
     target_link_libraries(preprocess PRIVATE facer_core)
     add_test(NAME preprocess COMMAND preprocess)
 
+    # dnn.backend 的词表 + 能力闸门。一个后端"设了不生效"本来是无事的（OpenCV 5.1 对缺失的
+    # backend 只打一行 CV_LOG_WARNING，然后继续在 CPU 上跑），所以"这个构建没有它必须抛"要在
+    # 这里钉住 —— 而且不需要那个后端真的存在（本机没有 Vulkan，正好跑的是抛错分支）。
+    add_executable(backend_tokens tests/backend_tokens.cpp)
+    target_link_libraries(backend_tokens PRIVATE facer_app)
+    add_test(NAME backend_tokens COMMAND backend_tokens)
+
     # 布局守卫：include 只能向下（见 RFPLAN.md §3.1）。缺 python3 时跳过并留一条 WARNING，
     # 而不是让 ctest 变绿得不明不白。
     find_program(FACEREC_PYTHON3 NAMES python3)

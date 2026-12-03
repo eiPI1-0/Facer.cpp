@@ -301,7 +301,7 @@ table and what is signal at that sample size:
 ### Which OpenCV version
 
 Built and run against **OpenCV 4.13.0 and 5.1.0** on one machine: same source, both pass
-`make && ctest` (6 targets), both recognize both detector heads, both self-match `1.0000` on the
+`make && ctest` (7 targets), both recognize both detector heads, both self-match `1.0000` on the
 docs' photos, `--dump-config` byte-identical on either. There is no version knob and no
 `CV_VERSION_MAJOR` branch — the places that differ are handled once, where they touch:
 

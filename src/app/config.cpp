@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <fstream>
 
+#include "app/api.hpp"     // dnn_backend_names/known：token 词表只有一份（api.cpp）
 #include "common/log.hpp"   // parse_log_level：把枚举校验放在配置层（file:line 报错）
 
 // 配置也在 `facer::` 里：它是库里最后一个待在全局作用域的公开头。
@@ -98,6 +99,22 @@ std::string knob_as_string(const Knob& k, const PipelineConfig& cfg) {
         return cfg.*(*p);
     }
     return std::string();
+}
+
+// dnn.backend 的 --dump-config 注释。token 列表来自词表（api.cpp），所以加一个后端不需要改这里；
+// 后半句是实测结论，不是免责声明：设了不生效本来就无声（OpenCV 只打一行 CV_LOG_WARNING），
+// 而 5.x 的图引擎**确实**把 backend/target 全忽略，所以这句话必须写在用户会读到的地方。
+const char* backend_comment() {
+    // Knob::comment 是 const char*，所以这里用函数局部 static 持有那个 std::string：
+    // 词表在运行时才拼出来，而静态存储期保证指针在 knobs() 返回后仍然有效。
+    static const std::string text = dnn_backend_name_list() +
+           " - every token but cpu needs an OpenCV build that has it (checked at startup through "
+           "cv::dnn::getAvailableTargets, so a missing Vulkan/CUDA/OpenVINO plugin fails loudly naming what "
+           "to rebuild, instead of quietly running on CPU). Measured on OpenCV 5.1.0: the 5.x graph engine "
+           "ignores backends and targets entirely (OPENCL/OPENCL_FP16 gave bit-identical features and "
+           "identical latency to CPU), so on 5.x a non-CPU token warns on stderr and still runs on CPU - "
+           "the classic 4.x engine is the one that uses these targets";
+    return text.c_str();
 }
 
 std::string format_range(const Knob& k) {
@@ -274,7 +291,7 @@ const std::vector<Knob>& knobs() {
                       "constant 0.507, reflect 0.509, replicate 0.489 - default stays black"},
         {"dnn.backend", &PipelineConfig::backend,
          -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
-         "backend", "cpu | cuda | openvino (cuda/openvino need an OpenCV build with them)"},
+         "backend", backend_comment()},
         {"dnn.batch_mode", &PipelineConfig::batch_mode, -1, 1,
          "backend", "0 = auto by backend (batch is a regression on the OpenCV CPU backend), "
                     "1 = force batch, -1 = force one-at-a-time"},
@@ -506,8 +523,8 @@ bool validate_config(const PipelineConfig& cfg, std::string& err,
         return false;
     }
 
-    if (cfg.backend != "cpu" && cfg.backend != "cuda" && cfg.backend != "openvino") {
-        err = "dnn.backend: '" + cfg.backend + "' must be one of cpu, cuda, openvino";
+    if (!dnn_backend_known(cfg.backend)) {
+        err = "dnn.backend: '" + cfg.backend + "' must be one of " + dnn_backend_name_list();
         return false;
     }
 

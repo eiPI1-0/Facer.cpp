@@ -1,9 +1,12 @@
 #include "app/api.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <iomanip>
+#include <mutex>
 #include <sstream>
+#include <stdexcept>
 
 
 #include <opencv2/imgcodecs.hpp>
@@ -108,10 +111,147 @@ NetPreprocess embedder_preprocess(const PipelineConfig& cfg) {
     return pre;
 }
 
+// ---------------------------------------------------------------------------
+// dnn.backend：唯一词表 + 唯一转换点（api.hpp 里有完整理由）。
+// ---------------------------------------------------------------------------
+namespace {
+
+struct BackendToken {
+    const char* name;
+    cv::dnn::Backend backend;
+    cv::dnn::Target target;
+    // 这个 token 在构建期需要什么。写进错误消息，因为“这个 OpenCV 没有它”和“名字拼错”是
+    // 两件完全不同的事，用户要做的事也不同（重编 OpenCV vs 改一个字母）。
+    const char* needs;
+};
+
+const BackendToken kBackendTokens[] = {
+    {"cpu",         cv::dnn::DNN_BACKEND_OPENCV,           cv::dnn::DNN_TARGET_CPU,         nullptr},
+    {"cuda",        cv::dnn::DNN_BACKEND_CUDA,             cv::dnn::DNN_TARGET_CUDA,        "an OpenCV built with CUDA support (-DWITH_CUDA=ON)"},
+    {"openvino",    cv::dnn::DNN_BACKEND_INFERENCE_ENGINE, cv::dnn::DNN_TARGET_MYRIAD,      "an OpenCV built with OpenVINO support (-DWITH_OPENVINO=ON) and a MYRIAD device"},
+    // OpenCL 不是独立 backend，是 OPENCV backend 的一个 target（ocl4dnn）。
+    {"opencl",      cv::dnn::DNN_BACKEND_OPENCV,           cv::dnn::DNN_TARGET_OPENCL,      "OpenCV 4.x (its classic engine); OpenCV 5's graph engine ignores targets"},
+    {"opencl_fp16", cv::dnn::DNN_BACKEND_OPENCV,           cv::dnn::DNN_TARGET_OPENCL_FP16, "OpenCV 4.x with an fp16-capable OpenCL device; OpenCV 5's graph engine ignores targets"},
+    // VKCOM 反过来是独立 backend，只认 VULKAN 一个 target。
+    {"vulkan",      cv::dnn::DNN_BACKEND_VKCOM,            cv::dnn::DNN_TARGET_VULKAN,      "an OpenCV built with Vulkan support (-DWITH_VULKAN=ON)"},
+};
+
+const BackendToken* find_backend_token(const std::string& name) {
+    for (const auto& token : kBackendTokens) {
+        if (name == token.name) return &token;
+    }
+    return nullptr;
+}
+
+std::string backend_token_list() {
+    std::string out;
+    for (const auto& token : kBackendTokens) {
+        if (!out.empty()) out += ", ";
+        out += token.name;
+    }
+    return out;
+}
+
+const char* target_name(cv::dnn::Target t) {
+    switch (t) {
+        case cv::dnn::DNN_TARGET_CPU:         return "CPU";
+        case cv::dnn::DNN_TARGET_OPENCL:      return "OPENCL";
+        case cv::dnn::DNN_TARGET_OPENCL_FP16: return "OPENCL_FP16";
+        case cv::dnn::DNN_TARGET_MYRIAD:      return "MYRIAD";
+        case cv::dnn::DNN_TARGET_VULKAN:      return "VULKAN";
+        case cv::dnn::DNN_TARGET_FPGA:        return "FPGA";
+        case cv::dnn::DNN_TARGET_CUDA:        return "CUDA";
+        case cv::dnn::DNN_TARGET_CUDA_FP16:   return "CUDA_FP16";
+        case cv::dnn::DNN_TARGET_HDDL:        return "HDDL";
+        case cv::dnn::DNN_TARGET_NPU:         return "NPU";
+        default:                              return "(unknown)";
+    }
+}
+
+// 这个构建对某个 backend 真实提供的 target 列表（人类可读）。
+std::string available_targets(cv::dnn::Backend backend) {
+    std::string out;
+    try {
+        for (auto t : cv::dnn::getAvailableTargets(backend)) {
+            if (!out.empty()) out += ", ";
+            out += target_name(t);
+        }
+    } catch (const cv::Exception&) {
+        return "";   // backend 不在这个构建里：getAvailableTargets 直接抛
+    }
+    return out;
+}
+
+}  // namespace
+
+const std::vector<std::string>& dnn_backend_names() {
+    static const std::vector<std::string> names = [] {
+        std::vector<std::string> v;
+        for (const auto& token : kBackendTokens) v.emplace_back(token.name);
+        return v;
+    }();
+    return names;
+}
+
+std::string dnn_backend_name_list() { return backend_token_list(); }
+
+bool dnn_backend_known(const std::string& name) {
+    return find_backend_token(name) != nullptr;
+}
+
+bool dnn_backend_supported(const std::string& name) {
+    const BackendToken* token = find_backend_token(name);
+    if (!token) return false;
+    try {
+        const auto targets = cv::dnn::getAvailableTargets(token->backend);
+        return std::find(targets.begin(), targets.end(), token->target) != targets.end();
+    } catch (const cv::Exception&) {
+        return false;
+    }
+}
+
+bool dnn_target_honoured() {
+    // 实测结论，不是猜测：OpenCV 5.1.0 的图引擎在 setPreferableBackend/Target 上只打一行
+    // CV_LOG_WARNING（"Back-ends/Targets are not supported by the new graph engine for now"），
+    // 然后完全在 CPU 上跑 —— 同一个人脸在 OPENCL / OPENCL_FP16 下的特征与 CPU 逐位相同
+    // （cos = 1.0000000），检测同样是 0.80/0.86/0.77 ms、提特征 6.36/6.30/6.15 ms，全在噪声里。
+    // 所以 5.x 上这些 token 是**诚实的空操作**，只有 4.x 的经典引擎会用上它们。
+    return CV_VERSION_MAJOR < 5;
+}
+
+DNNConfig dnn_config_from_name(const std::string& name) {
+    const BackendToken* token = find_backend_token(name);
+    if (!token) {
+        CV_Error(cv::Error::StsBadArg, "dnn.backend: '" + name + "' must be one of " + backend_token_list());
+    }
+    if (!dnn_backend_supported(name)) {
+        const std::string offered = available_targets(token->backend);
+        // cv::Exception 而不是 std::runtime_error：每一个外壳（identify 的 JSON 错误、serve/mcp 与
+        // demo 的 "Fatal:"）都已经 catch 它，所以"这个后端这个构建没有"和其它建 Net 失败走同一条
+        // 出口。换成 std::exception 就等于让 7 个外壳各自决定要不要接，而漏掉一个的现场是 SIGABRT。
+        CV_Error(cv::Error::StsNotImplemented,
+            "dnn.backend=" + name + " needs " + token->needs + ", but this OpenCV " CV_VERSION +
+            " does not provide that target (it offers " +
+            (offered.empty() ? std::string("no target at all for that backend") : "[ " + offered + " ]") +
+            "). Nothing is silently downgraded to CPU: rebuild OpenCV with that support, or pick " +
+            backend_token_list());
+    }
+    if (token->target != cv::dnn::DNN_TARGET_CPU && !dnn_target_honoured()) {
+        // 一次、一个地方、所有外壳（demo/serve/mcp/identify）都得到同一句话。
+        static std::once_flag announced;
+        std::call_once(announced, [&] {
+            std::cerr << "warning: dnn.backend=" << name << " is available in this OpenCV " CV_VERSION
+                      << ", but its graph engine ignores backends and targets (\"Targets are not supported "
+                         "by the new graph engine for now\"); measured on this build: bit-identical "
+                         "features and identical latency vs CPU. Running on CPU; use an OpenCV 4.x build "
+                         "for the classic engine that actually uses this target." << std::endl;
+        });
+    }
+    return DNNConfig{token->backend, token->target};
+}
+
 Pipeline::Pipeline(const PipelineConfig& cfg) : cfg_(cfg) {
-    dnn_config_ = (cfg.backend == "cuda")        ? DNNConfig::cuda()
-                  : (cfg.backend == "openvino")  ? DNNConfig::openvino()
-                                                 : DNNConfig::cpu();
+    dnn_config_ = dnn_config_from_name(cfg.backend);
 
     det_shape_ = cfg.detector_input();
     display_shape_ = cfg.display_shape();

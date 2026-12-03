@@ -14,7 +14,7 @@ void print_usage(const char* argv0) {
               << "  identify  --image <path> [options]   单帧无状态人脸识别，JSON 输出到 stdout\n"
               << "  enroll    --name <person> [--dry-run|--yes] <photo> ...  离线建库验证\n"
               << "  serve     [--host H] [--port P] [--workers N]   HTTP 服务端\n"
-              << "  demo      <source> [cpu|cuda|openvino] ...       实时窗口演示（旧行为）\n"
+              << "  demo      <source> [cpu|cuda|openvino|opencl|opencl_fp16|vulkan] ...   实时窗口演示（旧行为）\n"
               << "  mcp       [--transport stdio|http] [--port P]    MCP 工具（给 LLM 调用）\n"
               << "  token     --name <id> [--tokens-file <path>]     生成 bearer 凭据（只显示一次）\n"
               << "  compare   <img-a> <img-b>              两张图主脸的余弦相似度（1.0=同人）\n"

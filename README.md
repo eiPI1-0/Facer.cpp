@@ -13,7 +13,7 @@ One dependency (<code>opencv_dnn</code>) · no dlib · no TensorFlow · no ONNX 
 <img src="https://img.shields.io/badge/C%2B%2B-17-00599C.svg" alt="C++17">
 <img src="https://img.shields.io/badge/OpenCV-4.x%20%C2%B7%205.1-5C3EE8.svg" alt="OpenCV 4.x and 5.1, dnn module">
 <img src="https://img.shields.io/badge/dependencies-1%20%28OpenCV%29-brightgreen.svg" alt="One dependency">
-<img src="https://img.shields.io/badge/ctest-6%20targets%20%C2%B7%200.8%20s-success.svg" alt="6 ctest targets">
+<img src="https://img.shields.io/badge/ctest-7%20targets%20%C2%B7%200.9%20s-success.svg" alt="7 ctest targets">
 <a href="https://github.com/eiPI1-0/Facer.cpp/stargazers"><img src="https://img.shields.io/github/stars/eiPI1-0/Facer.cpp?style=social" alt="Stars"></a>
 </p>
 
@@ -285,13 +285,14 @@ certify is how a threshold becomes a superstition.
 | build & checks | measured |
 |---|---|
 | clean build, `-j16` | **23 s** |
-| `ctest` (6 targets) | **0.8 s** — and no model weights needed |
+| `ctest` (7 targets) | **0.9 s** — and no model weights needed |
 | recompile after editing one subcommand | 1.4 – 1.9 s |
 
 **Prove them yourself** (three commands, no camera):
 
 ```sh
-cd build && ctest --output-on-failure        # gates, tracker, admission, evaluation, preprocess, layers
+cd build && ctest --output-on-failure        # gates, tracker, admission, evaluation, preprocess,
+#                                       backend tokens, layout
 
 ./facer serve --port 8080 --workers 4 &       # both from build/
 python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive load: qps, p50/p90/p99
@@ -350,9 +351,15 @@ range. [docs/configuration.md](docs/configuration.md).
 
 - **No TLS and no reverse proxy inside the binary.** `serve` binds `127.0.0.1` by default; terminate
   TLS in front of it. `deploy/nginx` shows how.
-- **No CUDA / OpenVINO promise.** The tokens exist and the code path is there, but they need an
-  OpenCV build with those plugins; the OpenCV this is developed against has neither. CPU is the
-  tested default.
+- **GPU backends are refused, not faked.** `dnn.backend` takes
+  `cpu | cuda | openvino | opencl | opencl_fp16 | vulkan`, and "does this OpenCV build have it" is
+  answered by `cv::dnn::getAvailableTargets()` rather than a hand-copied table — this project's OpenCV
+  has no Vulkan / CUDA / OpenVINO plugin, so those three stop the run naming the CMake flag a rebuild
+  would need (`-DWITH_VULKAN=ON`, …) instead of quietly running on CPU. What is **not** promised is
+  that an accepted token is faster: OpenCV 5.x's graph engine ignores backends and targets (measured:
+  `opencl` returned bit-identical features and the same per-face cost as `cpu`), and the pipeline says
+  so on stderr. CPU is the tested default; the `backend_tokens` ctest target pins the table, the
+  mapping and the refusal path.
 - **No encryption at rest for templates.** `gallery.idx` is plaintext 512-d vectors plus names,
   created `0600`; the mitigation is the file mode and the flag that disables the cache — not a
   security claim.
@@ -367,7 +374,7 @@ range. [docs/configuration.md](docs/configuration.md).
   `alice` and `bob`) — a regression signal, not a benchmark. There is no labeled face dataset in the
   repo; every accuracy number comes from LFW through `./facer evaluate`, run by hand.
 - **CI covers the weight-free half only, on OpenCV 4.x.** `.github/workflows/ci.yml` builds against a
-  distro OpenCV 4.x on ubuntu-24.04 and runs the six `ctest` targets plus the config-dump and CLI
+  distro OpenCV 4.x on ubuntu-24.04 and runs the seven `ctest` targets plus the config-dump and CLI
   guards — no weights, no photos, no network, so it proves nothing about accuracy or latency. Those
   numbers stay hand-run recipes, with their commands in the repo so a reviewer repeats them instead of
   trusting them. The 5.x path is verified the same way — built and run against 5.1.0 by hand — because
@@ -423,7 +430,7 @@ on an upward include, an unqualified project include, or a `src/**/*.cpp` that i
 outside it.
 
 ```sh
-cd build && ctest --output-on-failure     # 6 targets, 0.8 s, no weights required
+cd build && ctest --output-on-failure     # 7 targets, 0.9 s, no weights required
 ./facer --help                             # every command, and '--dump-config' for every knob
 ```
 

@@ -30,6 +30,13 @@ struct DNNConfig {
     static DNNConfig cpu() { return {cv::dnn::DNN_BACKEND_OPENCV, cv::dnn::DNN_TARGET_CPU}; }
     static DNNConfig cuda() { return {cv::dnn::DNN_BACKEND_CUDA, cv::dnn::DNN_TARGET_CUDA}; }
     static DNNConfig openvino() { return {cv::dnn::DNN_BACKEND_INFERENCE_ENGINE, cv::dnn::DNN_TARGET_MYRIAD}; }
+    // OpenCL 不是独立 backend：它是 OPENCV backend 的一个 target（ocl4dnn）。
+    static DNNConfig opencl() { return {cv::dnn::DNN_BACKEND_OPENCV, cv::dnn::DNN_TARGET_OPENCL}; }
+    static DNNConfig opencl_fp16() { return {cv::dnn::DNN_BACKEND_OPENCV, cv::dnn::DNN_TARGET_OPENCL_FP16}; }
+    // 反过来，VKCOM 是独立 backend，只认 VULKAN 这一个 target。
+    // 这两个是**构建期**能力：getAvailableTargets(VKCOM) 在没带 --with-vulkan 的 OpenCV 上是空的，
+    // 所以能不能用由 api.cpp 的 dnn_config_from_name() 在启动时查，而不是在这里假设。
+    static DNNConfig vulkan() { return {cv::dnn::DNN_BACKEND_VKCOM, cv::dnn::DNN_TARGET_VULKAN}; }
 };
 
 // 人脸检测器。detect() 按值返回结果，不维护跨调用的可变缓存，

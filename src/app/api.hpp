@@ -64,6 +64,39 @@ struct IdentifyResult {
 // （core/engine.hpp）。让它只被真正提特征的调用方拉进来。
 NetPreprocess embedder_preprocess(const PipelineConfig& cfg);
 
+// ---------------------------------------------------------------------------
+// dnn.backend：一个 token -> 引擎坐标（Backend/Target 一对）。
+//
+// 这张词表与这个转换点是**唯一**的：knobs() 的注释、validate_config 的枚举检查、demo 的位置
+// 参数、以及每个建 Net 的地方都读它。以前它们分三处（config.cpp 的 if 链、api.cpp 的三元、
+// demo.cpp 的三元），所以“加一个后端”要改三遍且没有人能保证三遍一致。
+//
+// 能不能用是**构建期**事实，不是猜测：cv::dnn::getAvailableTargets(backend) 里没有 target 就
+// 是不行，在启动时上报（Vulkan 未编译、CUDA/OpenVINO 插件缺失都在这里被拦下）。这不是可选的
+// 严谨：实测 OpenCV 5.1 对一个缺失的 backend 只打一行 CV_LOG_WARNING 然后继续在 CPU 上跑，
+// 不抛异常——也就是说“设了没生效”本来就无声，必须由我们发出声。
+const std::vector<std::string>& dnn_backend_names();
+// "cpu, cuda, openvino, opencl, opencl_fp16, vulkan" —— 错误消息与 --dump-config 的注释都用它，
+// 所以加一个后端不会在文案里漏掉自己。
+std::string dnn_backend_name_list();
+bool dnn_backend_known(const std::string& name);
+bool dnn_backend_supported(const std::string& name);
+
+// 抛的是 cv::Exception（StsBadArg = token 不认识；StsNotImplemented = 本构建没有它，消息里带
+// getAvailableTargets 的真实内容与重建 OpenCV 需要什么）。选它不是随手：identify 把 pipeline
+// 建立失败报成 stdout 上的 JSON + 退出码 3，serve/mcp/demo 报成 "Fatal:" + 退出码 -1，
+// 三处 catch 的都是 cv::Exception。用 std::exception 就等于要求 7 个外壳各自加一个 catch，
+// 漏掉一个的现场是 terminate()/SIGABRT —— 实测过。
+DNNConfig dnn_config_from_name(const std::string& name);
+
+// 非 CPU 的 target 会被引擎真的采纳吗？OpenCV 5 的图引擎目前把 backend/target 全忽略
+// （`setPreferableTarget: Targets are not supported by the new graph engine for now`），
+// 实测 5.1.0：OPENCL / OPENCL_FP16 的特征与 CPU **逐位相同**、延迟相同（0.80 / 0.86 / 0.77 ms
+// 检测，6.36 / 6.30 / 6.15 ms 提特征），即 5.x 上这些 token 是**诚实的空操作**；只有 4.x 的
+// 经典引擎会把它们用在 GPU 上。5.x 引擎一旦支持 target，这个函数改成真有探测（同一条实测结论
+// 也在此与 docs/configuration.md 一起改）。
+bool dnn_target_honoured();
+
 // 应用级流水线：detector + extractor + gallery。
 //
 // **一个实例只能被一个线程使用**：cv::dnn::Net 的 setInput/forward 不是线程安全的，

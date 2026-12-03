@@ -54,11 +54,21 @@ Related: [evaluation.md](evaluation.md), [models.md](models.md), [architecture.m
   1e-3 shift in numbers that are published elsewhere in these docs. Switching versions also rebuilds
   the enrollment index, since the version is part of its digest. The what/why, including the
   decoder-vs-network attribution: [Which OpenCV version](models.md#which-opencv-version).
-- Six `ctest` targets cover the decode gates, the tracker harness, admission accounting, the
-  evaluation report, the embedder preprocessing contract (`preprocess`) and the source layout itself
-  (`layers`: include direction plus "every `.cpp` is listed in `CMakeLists.txt`") — all without model
-  weights, in ~0.8 s. CI (`.github/workflows/ci.yml`: ubuntu-24.04 + distro `libopencv-dev`, i.e.
-  OpenCV **4.x**) runs exactly those six on every
+- **GPU backends are refused, never faked.** `dnn.backend` accepts
+  `cpu | cuda | openvino | opencl | opencl_fp16 | vulkan`, and "this build does not have it" is asked
+  of `cv::dnn::getAvailableTargets()` rather than hardcoded — so this project's OpenCV (no Vulkan, no
+  OpenVINO, no CUDA plugin) refuses those three by name, with the CMake flag a rebuild would need.
+  What is *not* promised: that an accepted token is faster. On OpenCV **5.x** the graph engine ignores
+  backends and targets (measured: `opencl` returned bit-identical features and identical per-face cost
+  as `cpu`), and the Vulkan backend in 5.1.0 carries a `@deprecated` marker of its own. CPU is the
+  tested default; the pipeline prints a `warning:` line whenever it accepts a token whose target the
+  engine will ignore.
+- Seven `ctest` targets cover the decode gates, the tracker harness, admission accounting, the
+  evaluation report, the embedder preprocessing contract (`preprocess`), the backend token table and
+  its capability gate (`backend_tokens`), and the source layout itself (`layers`: include direction
+  plus "every `.cpp` is listed in `CMakeLists.txt`") — all without model weights, in ~0.9 s. CI
+  (`.github/workflows/ci.yml`: ubuntu-24.04 + distro `libopencv-dev`, i.e. OpenCV **4.x**) runs exactly
+  those seven on every
   push, plus two guards a human used to eyeball — `./facer --dump-config` byte-equals
   `config.example.yml`, and `./facer compaer` is refused as an unknown subcommand. It fetches no weights
   and no photos, so there is still no CI for accuracy, latency or serving behaviour, and no lint config;
