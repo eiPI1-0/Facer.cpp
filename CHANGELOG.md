@@ -4,7 +4,7 @@ Notable changes to this repository. The format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses release tags rather
 than a strict versioning scheme.
 
-## Unreleased
+## v1.6.0 — 2026-12-03 — OpenCV 5 runs, the embedder contract is per-channel, and the default model changed while its threshold did not
 
 ### Changed
 
@@ -148,14 +148,22 @@ than a strict versioning scheme.
   +0.591），均不如默认约定，所以这个对照是公平的。**结论：没有换 embedder 的依据。**
   只看 `compare` 的陌生人对 cosine 时 edgeface_xxs 反而更好（−0.12 vs −0.03），加上身份内维度它就
   输掉 0.20 个 margin —— 陌生人分数低不等于 separability 好。
+  **更正（同一天）：这条当时得出的"没有换 embedder 的依据"是 1:1 判据的结论，本 release 仍然换了默认
+  embedder** —— 依据是 1:N 冒充分布更紧（24 人 / 1104 对语料：冒充均值 0.0058 vs 0.0192，最大冒充对
+  0.3721 vs 0.4249）加上可获取性与明确许可，不是 1:1 margin。两份语料上 0.45 处的 FAR 与 FRR1:N 都
+  没有变好，这一点写在 `config.hpp` 与 `docs/models.md`，不藏在这里的旧结论后面。
 - **augmentation 基线 `0.845 / −0.029 / 0.874` 在当前 `data/` 上复现不出来**，因为 warp 抽样跟着身份集变
   （`data/` 现在只剩三个身份）：同一 seed、同一模型，身份集 3→2 人就 margin `+0.764 → +0.717`。
   这台机现在可比的 mobilefacenet 基线是 **`+0.7418 / −0.0225 / +0.7642`**；只能与“同一身份集重跑
   同一 generator”的基线比。
-- 因此：README / docs 里现有数字（`compare -0.028715`、self `1.0000`、LFW/EER/FAR 表、`0.93 / 4.47 ms`、
-  augmentation `0.845 / -0.029 / 0.874`）都是 OpenCV 4.13 上量的，切到 5 会在 1e-3 与零点几 ms 尺度上漂。
-  要么标注 measured with OpenCV 4.13，要么在 5 上重跑 `evaluate` + augmentation harness 刷表。
-  CI 仍跑发行版 4.x，所以那些 guard 不会替你发现这件事。
+- 因此：README / docs 里当时的数字（`compare -0.028715`、self `1.0000`、`0.93 / 4.47 ms`、augmentation
+  `0.845 / -0.029 / 0.874`）都是 OpenCV 4.13 + MobileFaceNet 上量的。**本 release 已在 5.1 + 新默认下重跑
+  并把表刷成 5.1 的数**：`compare` alice↔bob `-0.189673`、`identify` alice `1.0000` / runner-up `0.2609`、
+  每脸 `5.7 ms`（检测 `0.9 ms` 不变），augmentation 基线换成本机可比的 `+0.7418 / −0.0225 / +0.7642`
+  并改成同 run 参考模型的比值判据。只有 LFW/EER/FAR 那张表留作 MobileFaceNet 的 4.13 数并就地标注
+  （umass 的 LFW 主机在这台机器上解析不了，宁可标注不重跑；复现法写在 README 那一行里）。
+  CI 仍跑发行版 4.x，所以这些 guard 不会替你发现分数漂移；跨 OpenCV 大版本的分数不可移植这件事写在
+  `docs/models.md`。
 
 ### Docs
 
