@@ -1,8 +1,11 @@
 #include "app/evaluation.hpp"
+#include <string>
+#include <cctype>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <iomanip>
 #include <sstream>
 
@@ -384,6 +387,280 @@ std::string EvalReport::to_csv(size_t gallery_n) const {
         o << gallery_n << ',' << r.thresh << ',' << r.far_11 << ',' << r.frr_11 << ','
           << r.far_1n << ',' << r.frr_1n << '\n';
     }
+    return o.str();
+}
+
+// ---- LFW 官方 pair 协议 ----------------------------------------------------
+// 解析、切 fold、算率都是纯函数：把 pair 协议实现错（fold 边界、同/跨身份判定、文件名
+// 拼法）不会报错，只会给出一份看起来正常、但与任何公开结果不可比的准确率表。
+
+namespace {
+
+bool all_digits(const std::string& t) {
+    if (t.empty()) return false;
+    for (char ch : t)
+        if (ch < '0' || ch > '9') return false;
+    return true;
+}
+
+bool looks_like_image(const std::string& t) {
+    const size_t dot = t.find_last_of('.');
+    if (dot == std::string::npos || dot + 1 >= t.size()) return false;
+    std::string ext = t.substr(dot + 1);
+    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "bmp";
+}
+
+// "Aaron_Eckhart_0001.jpg" -> "Aaron_Eckhart"（标签式排版里从文件名反推身份目录）。
+std::string identity_of_flat(const std::string& file) {
+    const size_t slash = file.find_last_of('/');
+    std::string base = (slash == std::string::npos) ? file : file.substr(slash + 1);
+    const size_t dot = base.find_last_of('.');
+    if (dot != std::string::npos) base = base.substr(0, dot);
+    const size_t us = base.find_last_of('_');
+    if (us != std::string::npos && all_digits(base.substr(us + 1))) base = base.substr(0, us);
+    return base;
+}
+
+// "Abel_Pacheco/Abel_Pacheco_0001.jpg" -> ("Abel_Pacheco", "Abel_Pacheco_0001.jpg")。
+// 已经是"目录/文件"形式的字段原样规范化即可，不要再去反推身份目录：反推会丢掉
+// 数据集自己的目录名（有些打包里目录名与文件名前缀不一致）。
+std::string identity_root(const std::string& path) {
+    const size_t slash = path.find_last_of('/');
+    return (slash == std::string::npos) ? std::string() : path.substr(0, slash);
+}
+std::string flat_name(const std::string& path) {
+    const size_t slash = path.find_last_of('/');
+    return (slash == std::string::npos) ? path : path.substr(slash + 1);
+}
+
+std::string pad4(const std::string& idx) {
+    return std::string(4 - std::min<size_t>(4, idx.size()), '0') + idx;
+}
+
+// 一对的 cosine；没有分数（空特征 / 维度不一致 / 非有限值）返回 kNoScore。
+// 哨兵而不是 optional：调用点三处，且"没分数"在统计层只是一个计数。
+constexpr double kNoScore = std::numeric_limits<double>::quiet_NaN();
+
+double pair_cosine(const ScoredPair& p) {
+    if (p.a.empty() || p.b.empty() || p.a.size() != p.b.size()) return kNoScore;
+    const std::vector<float> ua = unit(p.a), ub = unit(p.b);
+    const double s = dot(ua, ub);
+    return std::isfinite(s) ? s : kNoScore;
+}
+
+}  // namespace
+
+bool parse_lfw_pairs_header(const std::string& text, size_t& folds, size_t& per_fold_per_class) {
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::istringstream tk(line);
+        std::vector<std::string> f;
+        for (std::string w; tk >> w;) f.push_back(w);
+        if (f.empty() || f[0][0] == '#') continue;
+        if (f.size() == 2 && all_digits(f[0]) && all_digits(f[1])) {
+            folds = std::stoul(f[0]);
+            per_fold_per_class = std::stoul(f[1]);
+            return true;
+        }
+        return false;  // 第一条非空行不是两个数字：这份文件没有头
+    }
+    return false;
+}
+
+std::vector<PairSpec> parse_lfw_pairs(const std::string& text, size_t* skipped) {
+    std::vector<PairSpec> out;
+    size_t bad = 0;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::istringstream tk(line);
+        std::vector<std::string> f;
+        for (std::string w; tk >> w;) f.push_back(w);
+        if (f.empty() || f[0][0] == '#') continue;
+        if (f.size() == 2 && all_digits(f[0]) && all_digits(f[1])) continue;  // 头行
+
+        PairSpec p;
+        if (f.size() == 3 && (f[0] == "0" || f[0] == "1") &&
+            looks_like_image(f[1]) && looks_like_image(f[2])) {
+            // 标签式：`1 Aaron_Eckhart_0001.jpg Aaron_Eckhart_0002.jpg`
+            p.same = (f[0] == "1");
+            p.a = identity_of_flat(f[1]) + "/" + f[1];
+            p.b = identity_of_flat(f[2]) + "/" + f[2];
+        } else if (f.size() == 3 && all_digits(f[1]) && all_digits(f[2])) {
+            // 索引式同身份（pairs.txt）：`Abel_Pacheco 1 4`
+            p.same = true;
+            p.a = f[0] + "/" + f[0] + "_" + pad4(f[1]) + ".jpg";
+            p.b = f[0] + "/" + f[0] + "_" + pad4(f[2]) + ".jpg";
+        } else if (f.size() == 4 && all_digits(f[1]) && all_digits(f[3])) {
+            // 索引式跨身份（pairs.txt 的真实排版）：`Abdel_Madi_Shabneh 1 Dean_Barker 1`
+            // 即 name idx name idx，**不是** name name idx idx。这两个顺序写反不会报错，
+            // 只会把每一对跨身份对都读成"读不懂"（本文件 3000 对里正好一半是这种），
+            // 报告于是只剩同身份对：impostor 分布空、FAR 无定义、准确率=1.0。
+            p.same = false;
+            p.a = f[0] + "/" + f[0] + "_" + pad4(f[1]) + ".jpg";
+            p.b = f[2] + "/" + f[2] + "_" + pad4(f[3]) + ".jpg";
+        } else if (f.size() == 3 && (f[2] == "0" || f[2] == "1") &&
+                   looks_like_image(f[0]) && looks_like_image(f[1])) {
+            // 标签在**末尾**、且字段本身就是相对路径：`a/b.jpg a/c.jpg 1`
+            // （lfw_test_pair.txt 的排版）。与标签在开头那支的区别只有字段顺序，
+            // 判定顺序写错就会把跨身份对当同身份对 —— 报告的准确率反过来且不报错，
+            // 所以这一支只在"首尾两个字段都像图片、最后一个字段是 0/1"时才走。
+            p.same = (f[2] == "1");
+            p.a = identity_root(f[0]) + "/" + flat_name(f[0]);
+            p.b = identity_root(f[1]) + "/" + flat_name(f[1]);
+        } else if (f.size() == 3 && looks_like_image(f[1]) && looks_like_image(f[2])) {
+            // 文件名式同身份：`Name a.jpg b.jpg`
+            p.same = true;
+            p.a = f[0] + "/" + f[1];
+            p.b = f[0] + "/" + f[2];
+        } else {
+            ++bad;
+            continue;
+        }
+        out.push_back(std::move(p));
+    }
+    if (skipped) *skipped = bad;
+    return out;
+}
+
+std::vector<std::vector<PairSpec>> split_folds(const std::vector<PairSpec>& pairs,
+                                               size_t declared_folds,
+                                               size_t per_fold_per_class) {
+    std::vector<std::vector<PairSpec>> folds;
+    if (pairs.empty()) return folds;
+    if (declared_folds == 0 || per_fold_per_class == 0) {
+        folds.push_back(pairs);
+        return folds;
+    }
+    const size_t per_fold = 2 * per_fold_per_class;  // 每 fold：先同身份，后跨身份
+    for (size_t k = 0; k < declared_folds; ++k) {
+        const size_t beg = k * per_fold;
+        if (beg >= pairs.size()) break;
+        const size_t end = std::min(pairs.size(), beg + per_fold);
+        folds.emplace_back(pairs.begin() + beg, pairs.begin() + end);
+    }
+    // 文件比声明的长时，尾部那些对不能凭空消失：并进最后一个 fold，
+    // 否则报告里的对数比文件里少，而读者无从知道少了多少。
+    size_t used = 0;
+    for (const auto& fo : folds) used += fo.size();
+    if (used < pairs.size() && !folds.empty())
+        folds.back().insert(folds.back().end(), pairs.begin() + used, pairs.end());
+    return folds;
+}
+
+PairReport evaluate_pairs(const std::vector<std::vector<ScoredPair>>& folds,
+                          const std::vector<double>& thresholds) {
+    PairReport rep;
+    rep.thresholds = thresholds.empty() ? sweep_thresholds() : thresholds;
+    for (const auto& fold : folds) {
+        PairFoldStats st;
+        for (const auto& pr : fold) {
+            const double s = pair_cosine(pr);
+            if (std::isnan(s)) { ++rep.skipped_pairs; continue; }
+            (pr.same ? st.genuine : st.impostor).add(static_cast<float>(s));
+            ++(pr.same ? st.genuine_n : st.impostor_n);
+        }
+        st.eer = eer_11(st.genuine, st.impostor);
+        st.auc = st.genuine.auc(st.impostor);
+        rep.folds.push_back(std::move(st));
+    }
+    // pooled：把所有 fold 的分数合在一起算 AUC/EER。per-fold 的 600 对算出的 EER 抖动很
+    // 大（±0.01 量级），跨 fold 合并后才是可以引用的那个数。
+    for (const auto& fold : folds)
+        for (const auto& pr : fold) {
+            const double s = pair_cosine(pr);
+            if (std::isnan(s)) continue;  // 已在上面计过 skipped_pairs
+            (pr.same ? rep.pooled.genuine : rep.pooled.impostor).add(static_cast<float>(s));
+            ++(pr.same ? rep.pooled.genuine_n : rep.pooled.impostor_n);
+        }
+    rep.pooled.eer = eer_11(rep.pooled.genuine, rep.pooled.impostor);
+    rep.pooled.auc = rep.pooled.genuine.auc(rep.pooled.impostor);
+    return rep;
+}
+
+// 一个 fold 在阈值 t 上的 1:1 通过率：同身份分数 >= t、跨身份分数 < t，两边都算对。
+static double fold_accuracy(const PairFoldStats& st, double t) {
+    const size_t n = st.genuine_n + st.impostor_n;
+    if (!n) return 0.0;
+    const double ok = st.genuine.tail(t) * static_cast<double>(st.genuine_n) +
+                      (1.0 - st.impostor.tail(t)) * static_cast<double>(st.impostor_n);
+    return ok / static_cast<double>(n);
+}
+
+std::string PairReport::to_text() const {
+    std::ostringstream o;
+    char buf[160];
+
+    std::snprintf(buf, sizeof buf,
+                  "LFW pair protocol (1:1)  folds=%zu  pairs=%zu (genuine=%zu, impostor=%zu)\n",
+                  folds.size(), pair_count(), pooled.genuine_n, pooled.impostor_n);
+    o << buf;
+    if (skipped_pairs) {
+        std::snprintf(buf, sizeof buf, "skipped pairs (unreadable image / no face / align failed): %zu\n",
+                      skipped_pairs);
+        o << buf;
+    }
+    o << "\nthreshold   FAR 1:1        FRR 1:1        accuracy 1:1   (mean over folds, +/- std)\n";
+    for (double t : thresholds) {
+        double sf = 0.0, sr = 0.0, sa = 0.0, sf2 = 0.0, sr2 = 0.0, sa2 = 0.0;
+        size_t m = 0;
+        for (const auto& st : folds) {
+            if (!st.genuine_n || !st.impostor_n) continue;
+            const double far = st.impostor.tail(t);
+            const double frr = 1.0 - st.genuine.tail(t);
+            const double acc = fold_accuracy(st, t);
+            sf += far; sr += frr; sa += acc;
+            sf2 += far * far; sr2 += frr * frr; sa2 += acc * acc;
+            ++m;
+        }
+        if (!m) continue;
+        const double n = static_cast<double>(m);
+        // std 用样本方差（n-1）；n==1 时 std=0，明写出来比"看起来很像 0"更诚实。
+        const auto sdev = [&](double sum, double sum2) {
+            const double var = (m > 1) ? (sum2 - sum * sum / n) / (n - 1.0) : 0.0;
+            return var > 0.0 ? std::sqrt(var) : 0.0;
+        };
+        std::snprintf(buf, sizeof buf,
+                      "  %.3f   %.4f +/-%.4f   %.4f +/-%.4f   %.4f +/-%.4f\n",
+                      t, sf / n, sdev(sf, sf2), sr / n, sdev(sr, sr2), sa / n, sdev(sa, sa2));
+        o << buf;
+    }
+
+    // pooled：合并后的分布上算 AUC 与 EER（per-fold 的 600 对抖动太大，不能单独引用）
+    o << "\npooled over all folds:\n";
+    std::snprintf(buf, sizeof buf, "  AUC (1:1): %.4f\n", pooled.auc);
+    o << buf;
+    if (pooled.eer.estimable) {
+        std::snprintf(buf, sizeof buf, "  EER (1:1): threshold=%.4f at rate=%.5f\n",
+                      pooled.eer.thresh, pooled.eer.rate);
+    } else {
+        std::snprintf(buf, sizeof buf,
+                      "  EER (1:1): no crossing of FAR/FRR on the %.4f bin grid - no number "
+                      "reported (not: zero error rate)\n", 2.0 / ScoreDist::kBins);
+    }
+    o << buf;
+
+    o << "\nfold-by-fold EER / AUC:";
+    for (size_t k = 0; k < folds.size(); ++k) {
+        if (k % 4 == 0) o << "\n";
+        if (folds[k].eer.estimable) {
+            std::snprintf(buf, sizeof buf, "  f%zu: EER %.4f @ %.4f  AUC %.4f", k + 1,
+                          folds[k].eer.rate, folds[k].eer.thresh, folds[k].auc);
+        } else {
+            std::snprintf(buf, sizeof buf, "  f%zu: EER n/a  AUC %.4f", k + 1, folds[k].auc);
+        }
+        o << buf;
+    }
+    o << "\n\n";
+
+    // 这条提醒是本项目的核心告诫，放在数字旁边而不是文档里：pair 协议是 1:1，
+    // 用它定 1:N 阈值会把"每对 1.3% 误接受"读成安全，而 610 人库上那是几乎人人被误接受。
+    o << "NOTE: pair-protocol rates are 1:1 statements. They do NOT bound the 1:N false-accept\n"
+         "      rate of recognize.thresh; see docs/evaluation.md (1:N is a joint event).\n";
     return o.str();
 }
 

@@ -182,6 +182,68 @@ std::vector<double> sweep_thresholds();
 EvalReport evaluate_dataset(const std::vector<EvalPerson>& people,
                             const std::vector<double>& thresholds = {});
 
+// ---------------------------------------------------------------------------
+// LFW 官方 pair 协议（1:1）。为什么值得存在：本仓库其它评测都是"按身份自己留出照片"，
+// 而论文里的 LFW 准确率用的是这个协议；没有它，README/docs 里的 LFW 数字永远是转引，
+// 换 embedder 时也没有能与公开结果对照的口径。
+// 报告自己会把它的边界写在数字旁边：pair 协议是 **1:1** 陈述，不能用来定 1:N 阈值
+// （同一个 0.45 在 1:1 上看着"安全"，在 610 人库里能错接受几乎每个人）。
+// ---------------------------------------------------------------------------
+
+// 一对图片 + 标签。a/b 是相对数据集根的路径，如 "Aaron_Eckhart/Aaron_Eckhart_0001.jpg"。
+struct PairSpec {
+    bool same = false;
+    std::string a;
+    std::string b;
+};
+
+// 解析 pairs.txt。接受三种常见排版（一个函数，避免两个 shell 各写一份）：
+//   NameA imgA imgB          同身份
+//   NameA NameB imgA imgB    跨身份
+//   0|1 imgA imgB            标签式（lfw-test.txt / lfw_test_pair.txt）
+// 首行 "10 300"（两个纯数字）声明 fold 数与每 fold 每类对数。解析不了的行跳过并计数。
+// 首行 "<folds> <pairs-per-identity-per-fold>"（如 "10 300"）。没有这样一行时返回 false，
+// 调用方按"整份当一个 fold"处理，并把这件事说出来——静默按 1 折算会让 fold 均值/方差都不可比。
+bool parse_lfw_pairs_header(const std::string& text, size_t& folds, size_t& per_fold_per_class);
+
+std::vector<PairSpec> parse_lfw_pairs(const std::string& text, size_t* skipped = nullptr);
+
+// pairs.txt 里 fold 是**顺序分块**的（每 fold 先同身份再跨身份，各 per_fold_per_class 对）。
+// declared_folds==0 时整份当一个 fold。
+std::vector<std::vector<PairSpec>> split_folds(const std::vector<PairSpec>& pairs,
+                                               size_t declared_folds,
+                                               size_t per_fold_per_class);
+
+// 一对的**原始**特征（与 EvalPerson 同一风格：评测层不碰模型，也不假设调用方已经归一化
+// —— 与 evaluate_dataset 一样的立场）。分数在层内算：两侧各 L2 归一化后取点积，即 cosine，
+// 与 /v1/compare 的契约同一。空特征或维度不一致 = 这一对没有分数，计入 skipped_pairs。
+struct ScoredPair {
+    bool same = false;
+    std::vector<float> a;
+    std::vector<float> b;
+};
+
+struct PairFoldStats {
+    ScoreDist genuine, impostor;
+    EerPoint eer;
+    double auc = 0.0;
+    size_t genuine_n = 0, impostor_n = 0;
+};
+
+struct PairReport {
+    std::vector<PairFoldStats> folds;
+    PairFoldStats pooled;          // 全部 fold 合并：AUC/EER 在这里算（样本最多）
+    size_t skipped_pairs = 0;      // 图片读不到 / 检不到脸 / 对齐失败
+    std::vector<double> thresholds;
+
+    size_t pair_count() const { return pooled.genuine_n + pooled.impostor_n; }
+    // 跨 fold 的 mean ± std（论文口径）+ pooled 的 AUC/EER + 一条"这是 1:1"的提醒。
+    std::string to_text() const;
+};
+
+PairReport evaluate_pairs(const std::vector<std::vector<ScoredPair>>& folds,
+                          const std::vector<double>& thresholds = {});
+
 }  // namespace facer
 
 #endif  // FACERECOGNITION_EVALUATION_HPP

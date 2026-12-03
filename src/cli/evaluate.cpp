@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <unordered_map>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,13 @@ void print_evaluate_usage() {
         "  --seed N            seed for the --limit sample (default 12345)\n"
         "  --workers N         pipelines in parallel (default 4)\n"
         "  --csv <path>        also write the threshold table as CSV\n"
+        "  --pairs <file>      switch to the LFW **pair protocol** (1:1): <file> is a pairs.txt\n"
+        "                      or lfw-test.txt style file. <dataset-dir> then only supplies the\n"
+        "                      images (<identity>/<image> layout); nothing is enrolled. This is\n"
+        "                      the protocol published LFW accuracies use, so it is the number\n"
+        "                      comparable with the literature - and it is a 1:1 statement, NOT a\n"
+        "                      bound on recognize.thresh's 1:N rate.\n"
+        "  --folds N           override the fold count declared in the pairs header\n"
         "  --matched-far r1,r2  override the FAR targets of the matched-FAR rows\n"
         "                      (default 1e-2,1e-3,1e-4,1e-5). Comparing two models means\n"
         "                      reading both at the SAME measured per-pair FAR, so pick the\n"
@@ -70,6 +78,103 @@ bool is_image_path(const std::string& p) {
     return false;
 }
 
+// LFW 官方 pair 协议（1:1）。特征走与留出模式**完全相同**的生产路径（letterbox + YuNet +
+// 5 点对齐 + 配置里的 embedder，face_index 0 = 置信度最高的脸），所以两种模式的数能互相参照；
+// 换取脸规则就等于换评测。解析 / 切 fold / 算率都在 evaluation 层（纯函数，ctest 覆盖）。
+int run_pair_mode(const PipelineConfig& cfg, const std::string& dataset,
+                  const std::string& pairs_path, int folds_override, int workers) {
+    std::ifstream in(pairs_path);
+    if (!in) {
+        std::cerr << "cannot open pairs file: " << pairs_path << std::endl;
+        return -1;
+    }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    const std::string text = ss.str();
+
+    size_t declared_folds = 0, per_fold_class = 0;
+    if (!parse_lfw_pairs_header(text, declared_folds, per_fold_class))
+        std::cerr << "note: no \"<folds> <pairs-per-identity-per-fold>\" header in "
+                  << pairs_path << " - treating the file as one fold" << std::endl;
+    if (folds_override > 0) declared_folds = static_cast<size_t>(folds_override);
+
+    size_t unparsed = 0;
+    const std::vector<PairSpec> pairs = parse_lfw_pairs(text, &unparsed);
+    if (pairs.empty()) {
+        std::cerr << "no pairs parsed from " << pairs_path << std::endl;
+        return -1;
+    }
+    const std::vector<std::vector<PairSpec>> folds =
+        split_folds(pairs, declared_folds, per_fold_class);
+
+    // pairs.txt 里同一张照片出现在很多对里：只嵌一次，按唯一图片建作业表。
+    std::vector<std::string> uniq;
+    std::unordered_map<std::string, size_t> slot;
+    for (const auto& fold : folds)
+        for (const auto& p : fold)
+            for (const std::string* sp : {&p.a, &p.b})
+                if (!slot.count(*sp)) {
+                    slot.emplace(*sp, uniq.size());
+                    uniq.push_back(*sp);
+                }
+
+    std::vector<std::vector<float>> feats(uniq.size());
+    std::atomic<size_t> next{0}, done{0}, usable{0};
+    std::cerr << "embedding " << uniq.size() << " unique images for " << pairs.size()
+              << " pairs (" << workers << " pipelines)..." << std::endl;
+    const auto t0 = std::chrono::steady_clock::now();
+    {
+        facer::PipelinePool pool(cfg, workers);
+        const int nthreads = static_cast<int>(pool.size());
+        std::vector<std::thread> threads;
+        threads.reserve(nthreads);
+        for (int w = 0; w < nthreads; ++w) {
+            threads.emplace_back([&] {
+                // 与留出模式同一条借用规则：一个 worker 全程借一次，超时语义是"永不放弃"。
+                facer::Lease lease(pool, std::chrono::milliseconds(24 * 3600 * 1000));
+                if (!lease) return;
+                size_t j;
+                while ((j = next.fetch_add(1)) < uniq.size()) {
+                    cv::Mat img = cv::imread(dataset + uniq[j], cv::IMREAD_COLOR);
+                    if (!img.empty()) {
+                        cv::Mat f = lease.get()->embed_image(img, 0);
+                        if (!f.empty() && !f.isContinuous()) f = f.clone();
+                        if (!f.empty()) {
+                            feats[j].assign(f.begin<float>(), f.end<float>());
+                            usable.fetch_add(1);
+                        }
+                    }
+                    done.fetch_add(1);
+                }
+            });
+        }
+        for (auto& th : threads) th.join();
+    }
+    const double secs = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - t0).count();
+    std::cerr << "embedded " << usable.load() << "/" << uniq.size() << " images in "
+              << secs << " s" << std::endl;
+
+    std::vector<std::vector<ScoredPair>> scored(folds.size());
+    for (size_t k = 0; k < folds.size(); ++k) {
+        scored[k].reserve(folds[k].size());
+        for (const auto& p : folds[k]) {
+            ScoredPair sp;
+            sp.same = p.same;
+            const auto ia = slot.find(p.a), ib = slot.find(p.b);
+            if (ia != slot.end()) sp.a = feats[ia->second];
+            if (ib != slot.end()) sp.b = feats[ib->second];
+            scored[k].push_back(std::move(sp));
+        }
+    }
+
+    PairReport rep = evaluate_pairs(scored);
+    if (unparsed) rep.skipped_pairs += unparsed;
+    std::cout << rep.to_text();
+    std::cout << "\n(pair mode enrolls nobody, so it prints no gallery table and no 1:N rows.)\n";
+    return 0;
+}
+
 }  // namespace
 
 int cmd_evaluate(int argc, char* argv[]) {
@@ -78,7 +183,8 @@ int cmd_evaluate(int argc, char* argv[]) {
     int limit = 0;
     int workers = 4;
     unsigned seed = 12345;
-    std::string dataset, csv_path;
+    std::string dataset, csv_path, pairs_path;
+    int folds_override = 0;
     std::vector<double> far_targets;   // 空 = 用报告默认的那组 FAR 目标
     ConfigArgs cfg_args;
     bool show_help = false;
@@ -114,6 +220,19 @@ int cmd_evaluate(int argc, char* argv[]) {
             }
         }
         if (is_prefixed) continue;
+        if (arg == "--pairs" || arg.rfind("--pairs=", 0) == 0) {
+            std::string v = (arg.size() > 8) ? arg.substr(8) : std::string();
+            if (v.empty()) {
+                if (i + 1 >= argc) { std::cerr << "--pairs needs a file" << std::endl; return -1; }
+                v = argv[++i];
+            }
+            pairs_path = v;
+            continue;
+        }
+        if (arg == "--folds" || arg.rfind("--folds=", 0) == 0) {
+            if (!take_int("--folds", &folds_override)) return -1;
+            continue;
+        }
         if (arg == "--seed" || arg.rfind("--seed=", 0) == 0) {
             int s = 0;
             if (!take_int("--seed", &s)) return -1;
@@ -185,6 +304,15 @@ int cmd_evaluate(int argc, char* argv[]) {
         return -1;
     }
     if (dataset.back() != '/') dataset += '/';
+
+    if (!pairs_path.empty()) {
+        // pair 模式不注册任何人：--gallery-photos / --probe-photos / --limit 都不适用。
+        // 与其静默忽略，不如说出来——一条命令里两套语义，混着写最容易得出没人怀疑的错数。
+        if (limit > 0)
+            std::cerr << "note: --limit is ignored in pair mode (the fold split comes from "
+                         "the pairs file)" << std::endl;
+        return run_pair_mode(cfg, dataset, pairs_path, folds_override, workers);
+    }
 
     // 身份选择先于照片选择：--limit 抽样必须在**所有人**里做，否则只从字母表前段
     // 取人会把样本偏置（LFW 前段是同一批名人）。

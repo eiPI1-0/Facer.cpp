@@ -451,6 +451,114 @@ void check_eer_scan() {
     }
 }
 
+// LFW pair 协议的纯函数部分（解析、切 fold、算率）。为什么锁：pair 协议是实现错了
+// 不会报错的那类东西——fold 边界切错、同/跨身份判定反了、文件名拼错导致大面积"没有特征"，
+// 每一种都会产出一份看着正常、但与任何公开结果不可比的准确率表。
+void check_pair_protocol() {
+    // (1) 索引式 pairs.txt：3 字段同身份、4 字段跨身份，索引补零到 4 位。
+    {
+        const std::string text =
+            "10\t300\n"
+            "Abel_Pacheco\t1\t4\n"
+            "Akhmed_Zakayev\t1\t3\n"
+            "Albert_Brooks\t2\tAlbert_Rudy\t3\n"   // 真实排版：name idx name idx
+            "\n# comment\n"
+            "this line is garbage\n";
+        size_t skipped = 0;
+        const auto pairs = parse_lfw_pairs(text, &skipped);
+        check(pairs.size() == 3, "header, blank, comment and garbage lines are not pairs");
+        check(skipped == 1, "the unparsable line is counted, not dropped in silence");
+        check(pairs[0].same && pairs[0].a == "Abel_Pacheco/Abel_Pacheco_0001.jpg" &&
+                  pairs[0].b == "Abel_Pacheco/Abel_Pacheco_0004.jpg",
+              "same-identity pair: index -> 4-digit filename under the identity dir");
+        check(!pairs[2].same && pairs[2].a == "Albert_Brooks/Albert_Brooks_0002.jpg" &&
+                  pairs[2].b == "Albert_Rudy/Albert_Rudy_0003.jpg",
+              "four fields are name idx name idx (the real pairs.txt order), and the pair "
+              "is an impostor pair");
+        size_t f = 0, pfc = 0;
+        check(parse_lfw_pairs_header(text, f, pfc) && f == 10 && pfc == 300,
+              "the header declares folds and pairs-per-class");
+        check(!parse_lfw_pairs_header("Abel_Pacheco 1 4\n", f, pfc),
+              "a file whose first line is data has no header");
+    }
+    // (2) 标签式（lfw-test.txt 风格）：身份从扁平文件名反推。
+    {
+        const auto pairs = parse_lfw_pairs("1 Aaron_Eckhart_0001.jpg Aaron_Eckhart_0002.jpg\n"
+                                          "0 Aaron_Eckhart_0001.jpg Aaron_Guiel_0001.jpg\n");
+        check(pairs.size() == 2 && pairs[0].same && !pairs[1].same,
+              "label-style files map 1/0 to same/different");
+        check(pairs[1].b == "Aaron_Guiel/Aaron_Guiel_0001.jpg",
+              "the identity directory is derived from the flat filename");
+    }
+    // (2b) 标签在**末尾**且字段是相对路径（lfw_test_pair.txt 的排版）。这一支与
+    //      "标签在开头"那支只差字段顺序：写反了会把跨身份对当同身份对，准确率反过来且不报错。
+    {
+        const auto pairs = parse_lfw_pairs(
+            "Abel_Pacheco/Abel_Pacheco_0001.jpg Abel_Pacheco/Abel_Pacheco_0004.jpg 1\n"
+            "Abel_Pacheco/Abel_Pacheco_0001.jpg Akhmed_Zakayev/Akhmed_Zakayev_0001.jpg 0\n");
+        check(pairs.size() == 2 && pairs[0].same && !pairs[1].same,
+              "a trailing 0/1 label is read as the label, not as an index");
+        check(pairs[1].a == "Abel_Pacheco/Abel_Pacheco_0001.jpg" &&
+                  pairs[1].b == "Akhmed_Zakayev/Akhmed_Zakayev_0001.jpg",
+              "path-shaped fields keep their own directory instead of a guessed one");
+    }
+    // (3) fold 是顺序分块；文件比声明的长时尾部并进最后一 fold，一对都不能丢。
+    {
+        std::vector<PairSpec> pairs(14);
+        for (auto& p : pairs) p.same = true;
+        const auto folds = split_folds(pairs, 2, 3);   // 每 fold 2*3=6 对
+        check(folds.size() == 2 && folds[0].size() == 6, "two folds of six pairs");
+        size_t total = 0;
+        for (const auto& fo : folds) total += fo.size();
+        check(total == pairs.size(), "no pair is silently dropped at the fold edges");
+        check(split_folds(pairs, 0, 0).size() == 1, "no header -> one fold");
+    }
+    // (4) 率与通过率：两个 fold，阈值 0.5。
+    //     fold1: genuine {0.9,0.8,0.2}, impostor {0.1,0.4} -> FAR .5, FRR 1/3, acc (2+3)/5=1.0? 见下
+    //     手算：genuine>=0.5 -> 0.9,0.8 (2 对正确); impostor<0.5 -> 0.1,0.4 (2 对正确) -> acc 4/5=0.8
+    //     fold2: genuine {0.6}, impostor {0.7} -> FAR 1, FRR 0, acc (1+0)/2 = 0.5
+    {
+        auto sc = [](double v) { ScoredPair p; p.a = {1.0f, 0.0f}; p.b = {1.0f, 0.0f};
+                                // 用两个共线但按 v 缩放的向量不好造 cosine，改用直接构造：
+                                p.a = {static_cast<float>(v), 1.0f};
+                                p.b = {1.0f, 0.0f};
+                                return p; };
+        std::vector<std::vector<ScoredPair>> folds(2);
+        folds[0] = {{true,  {}}, {}};   // 占位，下面重填
+        folds[0].clear();
+        for (double v : {0.9, 0.8, 0.2}) { ScoredPair p = sc(v); p.same = true;  folds[0].push_back(p); }
+        for (double v : {0.1, 0.4})      { ScoredPair p = sc(v); p.same = false; folds[0].push_back(p); }
+        { ScoredPair p = sc(0.6); p.same = true;  folds[1].push_back(p); }
+        { ScoredPair p = sc(0.7); p.same = false; folds[1].push_back(p); }
+        // cos((v,1),(1,0)) = v/sqrt(v^2+1)：0.9->0.667, 0.8->0.625, 0.2->0.196,
+        //                    0.1->0.0995, 0.4->0.371, 0.6->0.514, 0.7->0.573
+        const PairReport rep = evaluate_pairs(folds, {0.5});
+        check(rep.pair_count() == 7, "every pair carries a score (3+2 in fold 1, 1+1 in fold 2)");
+        const std::string txt = rep.to_text();
+        check(txt.find("folds=2") != std::string::npos, "the report says how many folds it averaged");
+        check(txt.find("1:1 statements") != std::string::npos,
+              "and says out loud that these are 1:1 rates, not a 1:N bound");
+        // 手算：fold1 FAR 0、FRR 1/3、acc 4/5=0.80；fold2 FAR 1、FRR 0、acc 1/2=0.50
+        //  -> mean FAR 0.5000, FRR 0.1667, acc 0.6500, 样本 std(acc)=0.2121
+        check(txt.find("0.5000") != std::string::npos, "mean FAR at 0.5 = 0.5000");
+        check(txt.find("0.1667") != std::string::npos, "mean FRR at 0.5 = 0.1667");
+        check(txt.find("0.6500") != std::string::npos, "mean accuracy at 0.5 = 0.6500");
+        check(txt.find("0.2121") != std::string::npos,
+              "and the fold-to-fold spread is the sample std, not zero when n=2");
+    }
+    // (5) 缺特征的一对：计入 skipped_pairs，不进任何分布。
+    {
+        std::vector<std::vector<ScoredPair>> folds(1);
+        ScoredPair ok;  ok.same = true;  ok.a = {1.0f, 0.0f}; ok.b = {1.0f, 0.0f};
+        ScoredPair bad; bad.same = false; bad.a = {};          bad.b = {1.0f, 0.0f};
+        ScoredPair dim; dim.same = false; dim.a = {1.0f};      dim.b = {1.0f, 2.0f};
+        folds[0] = {ok, bad, dim};
+        const PairReport rep = evaluate_pairs(folds, {0.5});
+        check(rep.skipped_pairs == 2, "empty or mismatched features are counted as skipped pairs");
+        check(rep.pooled.impostor_n == 0, "and never enter the impostor distribution");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -472,6 +580,9 @@ int main() {
 
     std::printf("EER scan (a spike bin must not swallow the crossing, nor print 0.0000)\n");
     check_eer_scan();
+
+    std::printf("LFW pair protocol (parse / folds / rates - wrong here means an incomparable table)\n");
+    check_pair_protocol();
 
     std::printf("%s (%d failures)\n", g_failures ? "FAILED" : "ok", g_failures);
     return g_failures ? 1 : 0;
