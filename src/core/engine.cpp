@@ -22,9 +22,11 @@ namespace facer {
 
 Detector::Detector(const std::string& model_path, cv::Size input_shape,
                    float conf_thresh, float nms_thresh, int keep_top_k,
-                   const DNNConfig& config, std::vector<cv::String> output_names) :
+                   const DNNConfig& config, std::vector<cv::String> output_names,
+                   const NetPreprocess& preprocess) :
         model(cv::dnn::readNet(model_path)), input_shape(std::move(input_shape)),
-        conf_thresh(conf_thresh), nms_thresh(nms_thresh), keep_top_k(keep_top_k) {
+        conf_thresh(conf_thresh), nms_thresh(nms_thresh), keep_top_k(keep_top_k),
+        preprocess_(preprocess) {
     if (output_names.size() != 3) {
         CV_Error(cv::Error::StsBadArg, "Detector: needs exactly 3 output names (loc, conf, iou)");
     }
@@ -49,7 +51,14 @@ Detector::Detector(const std::string& model_path, cv::Size input_shape,
 }
 
 std::vector<Face> Detector::detect(const cv::Mat& img) const {
-    cv::Mat blob = cv::dnn::blobFromImage(img, 1.0, input_shape, cv::Scalar());
+    // identity() 契约下这就是改造前那一行（scale 1.0、无 mean、不换通道），逐位不变。
+    // 非 identity 时先原样搬进 float，再走与 face_blob 同一个 apply_preprocess：
+    // 两个网络的输入契约不可能说两套话。
+    cv::Mat blob = cv::dnn::blobFromImage(img, 1.0, input_shape, cv::Scalar(),
+                                          preprocess_.swap_rb);
+    if (!preprocess_.is_identity()) {
+        apply_preprocess(blob, preprocess_);
+    }
     model.setInput(blob);
     // 输出收在局部向量里：不跨调用复用成员缓冲，detect() 里没有任何跨调用状态。
     // （模型本身仍是有状态的：setInput/forward 需要每个工作线程独占一条 pipeline，
@@ -351,7 +360,7 @@ bool features_from_img(const cv::Mat& img, Detector& detector,
 FeatureExtractor::FeatureExtractor(const std::string& model_path,
                                    cv::Size input_shape,
                                    const DNNConfig& config,
-                                   const EmbedderPreprocess& preprocess) :
+                                   const NetPreprocess& preprocess) :
         model(cv::dnn::readNet(model_path)),
         input_shape(std::move(input_shape)),
         preprocess_(preprocess) {
@@ -362,35 +371,52 @@ FeatureExtractor::FeatureExtractor(const std::string& model_path,
     batch_mode_ = (config.target != cv::dnn::DNN_TARGET_CPU);
 }
 
-// 0..255 -> 网络输入的仿射。第一段是改造前就有的那条式子，**逐位不改**；第二段把 [-1,1]
-// 仿射到 [lo,hi]，默认区间下提前返回（真跑一遍是 `*1.0f + 0.0f`，除了零的符号以外不改任何
-// 位）。所以“换旋钮不改变默认行为”不是口号：README / docs 里已发布的分数（自匹配 1.0000、
-// 跨人 -0.028715）仍然成立 —— 而这件事由 tests/preprocess.cpp 穷举 u8 的 256 个取值逐位断言，
-// 不靠这段注释。
-namespace {
-
-void map_to_range(cv::Mat& blob, const EmbedderPreprocess& pre) {
-    blob = (blob - 0.5) / 0.5;                      // 老式子：[0,1] -> [-1,1]
-    if (pre.lo == -1.0f && pre.hi == 1.0f) return;  // 默认约定：第二段不需要
-    const float a = 0.5f * (pre.hi - pre.lo);       // -1 -> lo
-    const float b = 0.5f * (pre.hi + pre.lo);       // +1 -> hi
-    blob = blob * a + b;
+// 契约里的逐通道仿射，作用在 blob 的通道平面上。blobFromImages 的输出是连续的
+// [N,C,H,W]（CV_32F），所以每段通道平面是一段连续内存，第 i 段属于通道 i % C：
+// 一个平面一趟乘法，无临时 Mat。112x112x3 = 37,632 个 float，实测 <0.05 ms，
+// 而一次 embed 是 4.5 ms 量级 —— 非默认约定的代价 <1%；默认约定不进这里（见 face_blob）。
+void apply_preprocess(cv::Mat& blob, const NetPreprocess& pre) {
+    CV_Assert(blob.dims == 4 && blob.size[1] == 3 &&
+              blob.depth() == CV_32F && blob.isContinuous());
+    const size_t hw = static_cast<size_t>(blob.size[2]) * static_cast<size_t>(blob.size[3]);
+    const int channels = blob.size[1];
+    const int planes = static_cast<int>(blob.total() / hw);
+    float* base = blob.ptr<float>(0);
+    for (int i = 0; i < planes; ++i) {
+        const int c = i % channels;
+        const float a = static_cast<float>(pre.inv_std[c]);
+        const float b = static_cast<float>(-pre.mean[c] * pre.inv_std[c]);
+        float* q = base + static_cast<size_t>(i) * hw;
+        for (size_t x = 0; x < hw; ++x) {
+            q[x] = q[x] * a + b;
+        }
+    }
 }
-
-}  // namespace
 
 // 对齐好的人脸 -> 网络输入 blob。它是**自由函数**并且写在头文件里，不是为了风格：这个
 // 契约要在没有权重的 CI 里测（tests/preprocess.cpp）—— 它是最值得测的那类代码，错值不
 // 报错，只是所有分数变差。
 cv::Mat face_blob(const std::vector<cv::Mat>& imgs, const cv::Size& input_shape,
-                  const EmbedderPreprocess& pre) {
+                  const NetPreprocess& pre) {
     if (imgs.empty()) {
         return {};
     }
     cv::Mat blob;
-    cv::dnn::blobFromImages(imgs, blob, 1. / 255., input_shape, cv::Scalar(),
+    if (pre.is_arcface()) {
+        // 默认契约：走改造前那条式子，逐位不改（README / docs 里已发布的分数——自匹配
+        // 1.0000、跨人 -0.028715——全建立在这条式子上），而且零额外 pass。这件事由
+        // tests/preprocess.cpp 穷举 u8 的 256 个取值逐位断言，不靠这段注释。
+        cv::dnn::blobFromImages(imgs, blob, 1. / 255., input_shape, cv::Scalar(),
+                                true, false);
+        blob = (blob - 0.5) / 0.5;
+        return blob;
+    }
+    // 非默认约定：先原样搬进 float（u8 -> float 精确），再按契约仿射。
+    // 不借道 blobFromImage 的 mean/scalefactor：旧签名只能传**标量** scalefactor，表达不了
+    // per-channel std；新签名（Image2BlobParams）要 4.11+，而且它的公式顺序跨版本变过。
+    cv::dnn::blobFromImages(imgs, blob, 1.0, input_shape, cv::Scalar(),
                             pre.swap_rb, false);
-    map_to_range(blob, pre);
+    apply_preprocess(blob, pre);
     return blob;
 }
 

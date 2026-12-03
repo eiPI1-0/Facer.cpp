@@ -56,11 +56,13 @@ struct IdentifyResult {
     std::vector<FaceResult> faces;
 };
 
-// cfg 的三条预处理旋钮 -> 引擎的 EmbedderPreprocess。
+// cfg 的预处理旋钮 -> 引擎的 NetPreprocess。这是配置坐标（mean / std，model card 的写法）
+// 到引擎坐标（mean / inv_std，热路径一次乘法）的**唯一**转换点：写两处就有两套含义，
+// 而它们之间的差异正是“看起来一样、特征不可比”那一类。
 //
-// 放在这里而不是 config.hpp：那个头被所有 TU include，而 EmbedderPreprocess 需要
-// opencv.hpp（core/engine.hpp）。让它只被真正提特征的调用方拉进来。
-EmbedderPreprocess embedder_preprocess(const PipelineConfig& cfg);
+// 放在这里而不是 config.hpp：那个头被所有 TU include，而 NetPreprocess 需要 opencv.hpp
+// （core/engine.hpp）。让它只被真正提特征的调用方拉进来。
+NetPreprocess embedder_preprocess(const PipelineConfig& cfg);
 
 // 应用级流水线：detector + extractor + gallery。
 //

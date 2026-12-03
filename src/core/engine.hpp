@@ -8,6 +8,7 @@
 
 #include "core/detector_head.hpp"
 #include "core/face_def.hpp"
+#include "core/net_preprocess.hpp"
 #include "core/utils.hpp"
 
 #include "opencv2/opencv.hpp"
@@ -39,10 +40,16 @@ public:
     // output_names: 融合头三个输出张量的名字（本仓库的 YuNet 导出是 loc/conf/iou），
     // 只对融合头生效。按层拆开的头（cls_{s}/obj_{s}/bbox_{s}/kps_{s}）由模型自己的层名
     // 推断并自动解码，不需要也不能用这三个名字描述。两种头都认不出来时构造即抛异常。
+    // preprocess 默认 identity()，与改造前硬编码的 blobFromImage(img, 1.0, size, Scalar())
+    // 逐位等价（不换通道、不动像素），所以今天没人传它也不改变任何分数。它存在的理由：
+    // 输入契约是**一个类型**，不是一个网络一套写法 —— 哪天出现需要 mean/std 的检测器
+    // 导出，这里是三行，而不是又一次“embedder 有旋钮、detector 没旋钮”。
+    // 没实测需求就不加 detector.mean_* 旋钮：类型先把路铺好，旋钮等模型真的需要时再加。
     Detector(const std::string& model_path, cv::Size input_shape,
              float conf_thresh = 0.6f, float nms_thresh = 0.3f, int keep_top_k = 750,
              const DNNConfig& config = DNNConfig::cpu(),
-             std::vector<cv::String> output_names = {"loc", "conf", "iou"});
+             std::vector<cv::String> output_names = {"loc", "conf", "iou"},
+             const NetPreprocess& preprocess = NetPreprocess::identity());
 
     // 检测：返回检测框（含 5 点关键点、置分），坐标系相对于 input_shape（默认 160x120）。
     // 按值返回，不暴露内部引用，多个调用方各自持有结果。
@@ -56,50 +63,17 @@ private:
     float conf_thresh, nms_thresh;
     int keep_top_k;
     std::unique_ptr<DetectorHead> head;  // 解码方案，构造时从模型的输出层名推断
+    NetPreprocess preprocess_;           // identity() = 今天的做法，见构造参数上的注释
 };
 
-// 嵌入模型的输入预处理契约：把对齐后的人脸（0..255 像素）线性映射到 [lo, hi]，
-// 并可把 OpenCV 的 BGR 换成模型期望的 RGB。
-//
-// 为什么它必须可配、而且必须和权重一起理解：这是**模型契约**，改错的代价和权重改错一样
-// —— 不崩、不报错，只是所有分数一起失真。实测（同一批三张注册照，只改区间，
-// 见 docs/models.md 的表）：opencv_zoo 的 SFace 在 [0,1] / [-1,1] / [0,2] 下，
-// 陌生人两两余弦是 0.90 / 0.87 / 0.93 —— 全部越过任何合理阈值，表现是“谁都认成同一个人”；
-// 而**每一种约定下 self-match 都是 1.0000**，所以没有任何自测能发现它。
-// 同一个文件在 [0,255] 下才是 0.010 / 0.048 / 0.051，即一个可用的嵌入模型。
-//
-// 逐通道均值不同的（caffe 那类 ImageNet mean）不在支持范围：本仓库的模型族都用单值 mean。
-struct EmbedderPreprocess {
-    float lo = -1.0f;     // 像素 0 映射到的值
-    float hi = 1.0f;      // 像素 255 映射到的值
-    bool swap_rb = true;  // BGR（OpenCV 原生）-> RGB（模型训练时常量）
-
-    // 三种实测过的约定，名字描述的是**映射**而不是模型（模型可以换，映射才是契约）。
-    // 按模型挑区间去 docs/models.md#swapping-the-embedder 查表，不要凭感觉。
-    static EmbedderPreprocess signed_unit() { return {-1.0f, 1.0f, true}; }  // ArcFace/MobileFaceNet
-    static EmbedderPreprocess zero_unit() { return {0.0f, 1.0f, true}; }
-    static EmbedderPreprocess raw_pixels() { return {0.0f, 255.0f, true}; }   // 图里自带归一化的导出
-    bool valid() const { return hi > lo; }
-    static bool same(const EmbedderPreprocess& a, const EmbedderPreprocess& b) {
-        return a.lo == b.lo && a.hi == b.hi && a.swap_rb == b.swap_rb;
-    }
-};
-
-// 把一张（或多张）对齐好的人脸图变成网络输入 blob：4 维 [N,3,H,W]，按上面的契约映射。
+// 把一张（或多张）对齐好的人脸图变成网络输入 blob：4 维 [N,3,H,W]，按 NetPreprocess 契约映射。
 // 拆出来是为了可测：它不需要模型权重，`tests/preprocess.cpp` 用它把约定钉死
-// —— 包括“默认值逐位等于改造前那条 (p/255-0.5)/0.5 的老式子”，因为 README 里
+// —— 包括“默认契约逐位等于改造前那条 (p/255-0.5)/0.5 的老式子”，因为 README 里
 // 所有已发布的分数都建立在那条式子上。
 cv::Mat face_blob(const std::vector<cv::Mat>& imgs, const cv::Size& input_shape,
-                  const EmbedderPreprocess& pre);
+                  const NetPreprocess& pre);
 
 // 嵌入特征提取器。112x112 对齐人脸 -> 512-d（或模型定义的 dim）向量。
-// 对齐好的人脸 -> 网络输入 blob：blobFromImages（含 resize）+ swap_rb + 仿射到 [lo,hi]。
-//
-// 它是**自由函数、不碰 Net**，这不只是风格：这个契约的错法是“不报错、只是所有分数
-// 变差”，而 CI 不下载权重 —— 能脱离模型测它，是它能进 ctest 的前提（tests/preprocess.cpp）。
-cv::Mat face_blob(const std::vector<cv::Mat>& imgs, const cv::Size& input_shape,
-                  const EmbedderPreprocess& pre);
-
 class FeatureExtractor {
 public:
     // preprocess 是构造参数而**不是** setter：注册（建 gallery）就发生在别的类里，
@@ -109,7 +83,7 @@ public:
     //  但凡是影响特征的旋钮，改变后都必须让 gallery 索引失效，见 gallery.cpp 的 source_stamp。）
     FeatureExtractor(const std::string& model_path, cv::Size input_shape,
                      const DNNConfig& config = DNNConfig::cpu(),
-                     const EmbedderPreprocess& preprocess = EmbedderPreprocess{});
+                     const NetPreprocess& preprocess = NetPreprocess::arcface());
 
     // 提取单张对齐人脸的特征（不修改输入图）。
     cv::Mat extract(const cv::Mat& img) const;
@@ -119,7 +93,7 @@ public:
     void set_batch_mode(bool enabled) { batch_mode_ = enabled; }
     bool batch_mode() const { return batch_mode_; }
     cv::Size inputSize() const { return input_shape; }
-    const EmbedderPreprocess& preprocess() const { return preprocess_; }
+    const NetPreprocess& preprocess() const { return preprocess_; }
 
     // 贴边人脸对齐时的边界填充（cv::BORDER_CONSTANT | _REFLECT | _REPLICATE）。
     void set_align_border(int border_mode) { align_border_ = border_mode; }
@@ -130,7 +104,7 @@ private:
     cv::Size input_shape;
     bool batch_mode_ = false;
     int align_border_ = cv::BORDER_CONSTANT;
-    EmbedderPreprocess preprocess_;   // 不变量：构造时定好，此后不可变
+    NetPreprocess preprocess_;   // 不变量：构造时定好，此后不可变
 };
 
 // 相似度度量。CosSimilarity::similarity 假设 stored（库侧）特征已 unit-norm，

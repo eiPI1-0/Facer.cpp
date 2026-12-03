@@ -32,11 +32,19 @@ detector.input_h: 120
 # the aligned crop is warped to exactly this size (ArcFace reference template scaled to it), so the model must be trained on that crop
 embedder.input_w: 112
 embedder.input_h: 112
-# aligned face pixels 0..255 are mapped linearly onto [range_min, range_max] before the forward pass. This IS the model's input convention, so a wrong value degrades every score without any error and self-match stays 1.0000 - there is no self-test that catches it. Measured on one SFace export, cross-person cosine by range: [0,1] 0.909 | [-1,1] 0.903 | [0,2] 0.804 | [-127.5,127.5] 0.783 | [0,255] 0.010 (only the last is a working embedder). ArcFace/MobileFaceNet: -1 and 1 (default). opencv_zoo SFace 2021dec: 0 and 255 (it normalizes inside the graph). (p-127.5)/128 style: -0.99609375 and 0.99609375. Reading a model card that says 'subtract m, divide by s' over 0..255 pixels: range_min = (0-m)/s and range_max = (255-m)/s (scalar m and s, same for all channels - per-channel mean/std is not expressible here). Table: docs/models.md#swapping-the-embedder
-embedder.range_min: -1.00
-# must be greater than embedder.range_min
-embedder.range_max: 1.00
-# 1 = feed RGB (what ArcFace-family exports were trained on), 0 = leave OpenCV's BGR order. Wrong = degraded scores, no error
+# the embedder's input contract: y[c] = (p[c] - mean_c) / std_c over 0..255 aligned-face pixels, per channel. mean/std are written in the ORDER THE MODEL SEES (with the default swap_rb=1 that is r,g,b - i.e. transcribe the model card's triple verbatim; set swap_rb=0 and reverse the triple). This IS the model's input convention, so a wrong value degrades every score with no error and self-match stays 1.0000 - there is no self-test that catches it. Measured on one SFace export, cross-person cosine by convention: [0,1] 0.909 | [-1,1] 0.903 | [0,2] 0.804 | [-127.5,127.5] 0.783 | [0,255] 0.010 (only the last is a working embedder). ArcFace/MobileFaceNet (default): mean 127.5, std 127.5. opencv_zoo SFace 2021dec (normalization baked into the graph): mean 0, std 1. torchvision ImageNet: multiply the 0..1 triple by 255 - forgetting that is rejected by validate_config. Table: docs/models.md#swapping-the-embedder
+embedder.mean_r: 127.50
+# see embedder.mean_r
+embedder.mean_g: 127.50
+# see embedder.mean_r
+embedder.mean_b: 127.50
+# must be > 0: std=0 collapses the whole blob to a constant, std<0 flips the channel into its negative - both are 'no error, every score wrong'
+embedder.std_r: 127.50
+# see embedder.std_r
+embedder.std_g: 127.50
+# see embedder.std_r
+embedder.std_b: 127.50
+# 1 = feed RGB (what ArcFace-family exports were trained on), 0 = leave OpenCV's BGR order; embedder.mean_*/std_* stay written in the model's order either way. Wrong = degraded scores, no error
 embedder.swap_rb: 1
 
 # --- detection ---

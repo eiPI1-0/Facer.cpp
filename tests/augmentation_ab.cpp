@@ -9,16 +9,17 @@
 // 用 true cosine（a·b/(‖a‖‖b‖)），不依赖 CosSimilarity::similarity 的
 // "stored 侧已 unit-norm" 假设。mt19937 seed 12345 保证可复现。
 //
-// embedder 也是参数，因为**换 embedder 时必须同时换喂法**：`EmbedderPreprocess`
-// 喂错区间不会报错，只会让 within 和 between 一起塌到 +0.9x（见 docs/models.md
-// #swapping-the-embedder 那张 SFace 表）。所以这里把三条旋钮都开成 flag，
-// 而不是假设人人都用 ArcFace 约定。塌缩会在结尾显式警告。
+// embedder 也是参数，因为**换 embedder 时必须同时换喂法**：`NetPreprocess`
+// 喂错不会报错，只会让 within 和 between 一起塌到 +0.9x（见 docs/models.md
+// #swapping-the-embedder 那张 SFace 表）。所以这里把契约（逐通道 mean/std + 通道序）
+// 整个开成 flag，而不是假设人人都用 ArcFace 约定。塌缩会在结尾显式警告。
 //
 // 用法:
 //   augmentation_ab <det_model> <det_w> <det_h> [data_dir]
 //                   [--embedder=<path>]
 //                   [--embed-input=<WxH>]            默认 112x112（= 对齐窗口大小）
-//                   [--embed-range=<lo>:<hi>|signed_unit|zero_unit|raw_pixels]
+//                   [--embed-contract=<arcface|raw_pixels|zero_unit|imagenet>]
+//                   [--embed-mean=r,g,b] [--embed-std=r,g,b]   0..255 像素域，模视图通道序
 //                   [--embed-swaprb=0|1]
 //
 // 示例:
@@ -27,7 +28,9 @@
 //   augmentation_ab models/yunet_120x160.onnx 160 120 data/ \
 //       --embedder=models/edgeface_xxs.onnx                     # 同一约定换模型
 //   augmentation_ab models/yunet_120x160.onnx 160 120 data/ \
-//       --embedder=models/sface.onnx --embed-range=raw_pixels   # 换模型也换喂法
+//       --embedder=models/sface.onnx --embed-contract=raw_pixels  # 换模型也换喂法
+//   augmentation_ab models/yunet_120x160.onnx 160 120 data/ \
+//       --embedder=models/mobilenetv2.onnx --embed-contract=imagenet  # torchvision 归一化
 //
 // 预期输出（fused 基线 + MobileFaceNet，来自 AGENTS.md）：
 //   within ≈0.845, between ≈−0.029, margin ≈0.874
@@ -110,7 +113,7 @@ ABResult r_empty() { return ABResult{}; }
 
 ABResult run_ab(const std::string& det_model, int det_w, int det_h,
                 const std::string& data_dir, const std::string& emb_model,
-                cv::Size emb_size, const EmbedderPreprocess& pre) {
+                cv::Size emb_size, const NetPreprocess& pre) {
     DNNConfig cfg = DNNConfig::cpu();
     Detector detector(det_model, {det_w, det_h}, 0.6f, 0.3f, 750, cfg);
     // 预处理是构造参数（与生产路径同一个理由）：变体特征与对齐窗口必须同源。
@@ -213,18 +216,23 @@ int main(int argc, char* argv[]) {
         std::fprintf(stderr,
                      "Usage: %s <det_model> <det_w> <det_h> [data_dir]\n"
                      "         [--embedder=<path>] [--embed-input=<WxH>]\n"
-                     "         [--embed-range=<lo>:<hi>|signed_unit|zero_unit|raw_pixels]\n"
+                     "         [--embed-contract=<arcface|raw_pixels|zero_unit|imagenet>]\n"
+                     "         [--embed-mean=r,g,b] [--embed-std=r,g,b]  "
+                     "(0..255 像素域，按模型看到的通道序)\n"
                      "         [--embed-swaprb=0|1]\n"
+                     "  flag 按出现顺序生效，后面的覆盖前面的。\n"
                      "  Example: %s models/yunet_120x160.onnx 160 120\n"
                      "           %s models/yunet_120x160.onnx 160 120 data/ "
-                     "--embedder=models/edgeface_xxs.onnx\n",
-                     argv[0], argv[0], argv[0]);
+                     "--embedder=models/edgeface_xxs.onnx\n"
+                     "           %s models/yunet_120x160.onnx 160 120 data/ "
+                     "--embedder=models/mobilenetv2.onnx --embed-contract=imagenet\n",
+                     argv[0], argv[0], argv[0], argv[0]);
     };
 
     std::vector<std::string> pos;
     std::string emb_model = "models/mobilefacenet.onnx";
     cv::Size emb_size{112, 112};
-    EmbedderPreprocess pre = EmbedderPreprocess::signed_unit();
+    NetPreprocess pre = NetPreprocess::arcface();
 
     auto take_flag = [argv](int i, const char* name, std::string& out) {
         std::string p = std::string(name) + "=";
@@ -232,6 +240,14 @@ int main(int argc, char* argv[]) {
         if (a.rfind(p, 0) != 0) return false;
         out = a.substr(p.size());
         return true;
+    };
+
+    // 逗号分隔的三元组（按模型看到的通道序，0..255 像素域）—— 与 model card 逐字对应。
+    auto take_triple = [argv](int i, const char* name, double out[3]) {
+        const std::string p = std::string(name) + "=";
+        const std::string a = argv[i];
+        if (a.rfind(p, 0) != 0) return false;
+        return std::sscanf(a.c_str() + p.size(), "%lf,%lf,%lf", &out[0], &out[1], &out[2]) == 3;
     };
 
     for (int i = 1; i < argc; ++i) {
@@ -246,18 +262,43 @@ int main(int argc, char* argv[]) {
                 return 2;
             }
             emb_size = {w, h};
-        } else if (take_flag(i, "--embed-range", v)) {
-            if (v == "signed_unit")      pre = EmbedderPreprocess::signed_unit();
-            else if (v == "zero_unit")   pre = EmbedderPreprocess::zero_unit();
-            else if (v == "raw_pixels")  pre = EmbedderPreprocess::raw_pixels();
+        } else if (take_flag(i, "--embed-contract", v)) {
+            if (v == "arcface")          pre = NetPreprocess::arcface();
+            else if (v == "raw_pixels")  pre = NetPreprocess::raw_pixels();
+            else if (v == "zero_unit")   pre = NetPreprocess::zero_unit();
+            else if (v == "imagenet")    pre = NetPreprocess::imagenet();
             else {
-                float lo = 0, hi = 0;
-                if (std::sscanf(v.c_str(), "%f:%f", &lo, &hi) != 2) {
-                    std::fprintf(stderr, "bad --embed-range: %s (期望 lo:hi 或预设名)\n", v.c_str());
-                    return 2;
-                }
-                pre.lo = lo; pre.hi = hi;
+                std::fprintf(stderr, "bad --embed-contract: %s "
+                                     "(期望 arcface|raw_pixels|zero_unit|imagenet)\n", v.c_str());
+                return 2;
             }
+        } else if (take_triple(i, "--embed-mean", pre.mean)) {
+            // 已经写进 pre.mean 了
+        } else if (take_flag(i, "--embed-std", v)) {
+            double s[3];
+            if (std::sscanf(v.c_str(), "%lf,%lf,%lf", &s[0], &s[1], &s[2]) != 3) {
+                std::fprintf(stderr, "bad --embed-std: %s (期望 r,g,b，如 58.395,57.12,57.375)\n",
+                             v.c_str());
+                return 2;
+            }
+            for (int c = 0; c < 3; ++c) pre.inv_std[c] = 1.0 / s[c];
+        } else if (take_flag(i, "--embed-range", v)) {
+            // 旧旋钮不静默接受：契约现在是逐通道的。(p*(hi-lo)+255*lo)/255 这条旧式子
+            // 换到 mean/std 坐标：mean = -255*lo/(hi-lo)，std = 255/(hi-lo)。
+            float lo = 0, hi = 0;
+            if (std::sscanf(v.c_str(), "%f:%f", &lo, &hi) == 2 && hi > lo) {
+                const double std_old = 255.0 / (hi - lo);
+                const double mean_old = -255.0 * lo / (hi - lo);
+                std::fprintf(stderr,
+                             "--embed-range 没了（契约现在是逐通道的）。%g:%g 等价于\n"
+                             "  --embed-mean=%.9g,%.9g,%.9g --embed-std=%.9g,%.9g,%.9g\n",
+                             (double)lo, (double)hi, mean_old, mean_old, mean_old,
+                             std_old, std_old, std_old);
+            } else {
+                std::fprintf(stderr, "--embed-range 没了（契约现在是逐通道的）："
+                                     "用 --embed-contract / --embed-mean / --embed-std\n");
+            }
+            return 2;
         } else if (take_flag(i, "--embed-swaprb", v)) {
             pre.swap_rb = (v == "1" || v == "true");
         } else if (a.rfind("--", 0) == 0) {
@@ -271,8 +312,8 @@ int main(int argc, char* argv[]) {
 
     if (pos.size() < 3) { usage(); return 1; }
     if (!pre.valid()) {
-        std::fprintf(stderr, "embed-range 必须满足 hi > lo（got lo=%g hi=%g）\n",
-                     (double)pre.lo, (double)pre.hi);
+        std::fprintf(stderr, "embed-std 必须非零且有限（got inv_std=%g %g %g）\n",
+                     pre.inv_std[0], pre.inv_std[1], pre.inv_std[2]);
         return 2;
     }
 
@@ -284,9 +325,13 @@ int main(int argc, char* argv[]) {
     std::printf("=== Augmentation A/B ===\n");
     std::printf("Detector: %s (%dx%d)\n", det_model.c_str(), det_w, det_h);
     std::printf("Data dir: %s\n", data_dir.c_str());
-    std::printf("Embedder: %s (%dx%d), preprocess: 0->%g / 255->%g, swap_rb=%d\n",
+    std::printf("Embedder: %s (%dx%d), contract: mean=%g,%g,%g std=%g,%g,%g swap_rb=%d\n",
                 emb_model.c_str(), emb_size.width, emb_size.height,
-                (double)pre.lo, (double)pre.hi, pre.swap_rb ? 1 : 0);
+                pre.mean[0], pre.mean[1], pre.mean[2],
+                (pre.inv_std[0] ? 1.0 / pre.inv_std[0] : 0.0),
+                (pre.inv_std[1] ? 1.0 / pre.inv_std[1] : 0.0),
+                (pre.inv_std[2] ? 1.0 / pre.inv_std[2] : 0.0),
+                pre.swap_rb ? 1 : 0);
     std::printf("Warp seed: 12345, 12 warps + original per identity\n\n");
 
     ABResult r = run_ab(det_model, det_w, det_h, data_dir, emb_model, emb_size, pre);
@@ -306,7 +351,8 @@ int main(int argc, char* argv[]) {
         std::printf("\nWARNING: 没提到任何特征 —— 上面的数字不是结果。\n");
     } else if (r.within_mean > 0.98 && r.between_mean > 0.90) {
         std::printf("\nWARNING: within 与 between 同时接近 1 —— 典型“输入约定喂错”的形状。\n"
-                    "         查 docs/models.md#swapping-the-embedder，换 --embed-range / --embed-swaprb 重跑。\n");
+                    "         查 docs/models.md#swapping-the-embedder，换 --embed-contract / "
+                    "--embed-mean / --embed-std / --embed-swaprb 重跑。\n");
     } else if (r.margin < 0.30) {
         std::printf("\nNOTE: margin 很小（<0.30）——要么不是人脸识别模型，要么预处理不对。\n");
     }

@@ -78,7 +78,7 @@ bool knob_as_double(const Knob& k, const PipelineConfig& cfg, double* out) {
 
 // float knob 的 dump 文本：优先两位小数（生成的示例配置好读），但**只有当它能
 // 逐位往返到同一个 float 时**才用。否则会出现“ dump 出来是 1.00，重新加载就变成 1.0f ”
-// —— 一个模型契约被 dump→load 静默改掉。这正是 embedder.range_min / range_max
+// —— 一个模型契约被 dump→load 静默改掉。这正是 embedder.mean_* / std_* / swap_rb
 // 这类端点值会碰上的事（(p-127.5)/128 约定的 0.99609375 两位小数装不下）。
 std::string format_knob_float(double v) {
     char buf[64];
@@ -167,25 +167,36 @@ const std::vector<Knob>& knobs() {
                            "template scaled to it), so the model must be trained on that crop"},
         {"embedder.input_h", &PipelineConfig::embedder_input_h, 32, 512,
          "model contract", ""},
-        {"embedder.range_min", &PipelineConfig::embedder_range_min, -255.0, 255.0,
+        {"embedder.mean_r", &PipelineConfig::embedder_mean_r, -1000.0, 1000.0,
          "model contract",
-         "aligned face pixels 0..255 are mapped linearly onto [range_min, range_max] before "
-         "the forward pass. This IS the model's input convention, so a wrong value degrades "
-         "every score without any error and self-match stays 1.0000 - there is no self-test "
-         "that catches it. Measured on one SFace export, cross-person cosine by range: "
-         "[0,1] 0.909 | [-1,1] 0.903 | [0,2] 0.804 | [-127.5,127.5] 0.783 | [0,255] 0.010 "
-         "(only the last is a working embedder). ArcFace/MobileFaceNet: -1 and 1 (default). "
-         "opencv_zoo SFace 2021dec: 0 and 255 (it normalizes inside the graph). "
-         "(p-127.5)/128 style: -0.99609375 and 0.99609375. "
-         "Reading a model card that says 'subtract m, divide by s' over 0..255 pixels: "
-         "range_min = (0-m)/s and range_max = (255-m)/s (scalar m and s, same for all channels - "
-         "per-channel mean/std is not expressible here). "
+         "the embedder's input contract: y[c] = (p[c] - mean_c) / std_c over 0..255 aligned-face "
+         "pixels, per channel. mean/std are written in the ORDER THE MODEL SEES (with the default "
+         "swap_rb=1 that is r,g,b - i.e. transcribe the model card's triple verbatim; set "
+         "swap_rb=0 and reverse the triple). This IS the model's input convention, so a wrong "
+         "value degrades every score with no error and self-match stays 1.0000 - there is no "
+         "self-test that catches it. Measured on one SFace export, cross-person cosine by "
+         "convention: [0,1] 0.909 | [-1,1] 0.903 | [0,2] 0.804 | [-127.5,127.5] 0.783 | "
+         "[0,255] 0.010 (only the last is a working embedder). "
+         "ArcFace/MobileFaceNet (default): mean 127.5, std 127.5. opencv_zoo SFace 2021dec "
+         "(normalization baked into the graph): mean 0, std 1. torchvision ImageNet: multiply "
+         "the 0..1 triple by 255 - forgetting that is rejected by validate_config. "
          "Table: docs/models.md#swapping-the-embedder"},
-        {"embedder.range_max", &PipelineConfig::embedder_range_max, -255.0, 255.0,
-         "model contract", "must be greater than embedder.range_min"},
+        {"embedder.mean_g", &PipelineConfig::embedder_mean_g, -1000.0, 1000.0,
+         "model contract", "see embedder.mean_r"},
+        {"embedder.mean_b", &PipelineConfig::embedder_mean_b, -1000.0, 1000.0,
+         "model contract", "see embedder.mean_r"},
+        {"embedder.std_r", &PipelineConfig::embedder_std_r, 1e-6, 1000.0,
+         "model contract",
+         "must be > 0: std=0 collapses the whole blob to a constant, std<0 flips the channel "
+         "into its negative - both are 'no error, every score wrong'"},
+        {"embedder.std_g", &PipelineConfig::embedder_std_g, 1e-6, 1000.0,
+         "model contract", "see embedder.std_r"},
+        {"embedder.std_b", &PipelineConfig::embedder_std_b, 1e-6, 1000.0,
+         "model contract", "see embedder.std_r"},
         {"embedder.swap_rb", &PipelineConfig::embedder_swap_rb, 0, 1,
          "model contract", "1 = feed RGB (what ArcFace-family exports were trained on), "
-                           "0 = leave OpenCV's BGR order. Wrong = degraded scores, no error"},
+                           "0 = leave OpenCV's BGR order; embedder.mean_*/std_* stay written in "
+                           "the model's order either way. Wrong = degraded scores, no error"},
 
         {"detector.conf_thresh", &PipelineConfig::conf_thresh, 0.0, 1.0,
          "detection", "face is kept above this detector confidence"},
@@ -467,12 +478,31 @@ bool validate_config(const PipelineConfig& cfg, std::string& err,
         return false;
     }
 
-    // 预处理区间：hi > lo 是映射成立的前提（相等会让整个 blob 变成常数，网络输出
-    // 与输入无关 —— 又是“不报错、只是全错”的那一类）。
-    if (!(cfg.embedder_range_max > cfg.embedder_range_min)) {
-        err = "embedder.range_max: " + std::to_string(cfg.embedder_range_max) +
-              " must be greater than embedder.range_min: " +
-              std::to_string(cfg.embedder_range_min);
+    // 输入契约：std 必须为正。std=0 让整段 blob 变成常数（网络输出与输入无关），std<0 把
+    // 通道翻成负数 —— 两者都是“不报错、只是全错”，所以在这里硬停而不是警告。
+    const float means[3] = {cfg.embedder_mean_r, cfg.embedder_mean_g, cfg.embedder_mean_b};
+    const float stds[3]  = {cfg.embedder_std_r,  cfg.embedder_std_g,  cfg.embedder_std_b};
+    for (int c = 0; c < 3; ++c) {
+        if (!(stds[c] > 0.0f)) {
+            err = "embedder.std_r/std_g/std_b must be > 0 (got " + std::to_string(stds[c]) +
+                  "): std=0 collapses the input to a constant, std<0 negates the channel";
+            return false;
+        }
+    }
+    // 把 torchvision 的 0..1 三元组直拄进来了（忘了乘 255）：我们永远喂 u8 像素，那样的
+    // mean/std 把 0..255 压成同一个数。mean 全 0 / std 全 1（“图里自带归一化”那份契约）
+    // 不走这条路，所以这里只报 mean 落在 (0,1) 里的那种形状。
+    float max_abs_mean = 0.0f, max_std = 0.0f;
+    bool mean_nonzero = false;
+    for (int c = 0; c < 3; ++c) {
+        max_abs_mean = std::max(max_abs_mean, std::fabs(means[c]));
+        max_std = std::max(max_std, stds[c]);
+        if (means[c] != 0.0f) mean_nonzero = true;
+    }
+    if (mean_nonzero && max_abs_mean < 1.0f && max_std < 8.0f) {
+        err = "embedder.mean_*/std_* look like a 0..1-unit triple (torchvision writes "
+              "Normalize([0.485,0.456,0.406],[0.229,0.224,0.225]) that way): this pipeline feeds "
+              "0..255 pixels, so multiply both triples by 255";
         return false;
     }
 
@@ -519,9 +549,11 @@ bool validate_config(const PipelineConfig& cfg, std::string& err,
                            "112x112 model; align_face() targets the same 112x112 template");
     }
     if (emb_name == "mobilefacenet.onnx" &&
-        (cfg.embedder_range_min != -1.0f || cfg.embedder_range_max != 1.0f ||
+        (cfg.embedder_mean_r != 127.5f || cfg.embedder_mean_g != 127.5f ||
+         cfg.embedder_mean_b != 127.5f || cfg.embedder_std_r != 127.5f ||
+         cfg.embedder_std_g != 127.5f || cfg.embedder_std_b != 127.5f ||
          cfg.embedder_swap_rb != 1)) {
-        warnings.push_back("embedder.range_min/range_max/swap_rb are not the [-1,1] RGB "
+        warnings.push_back("embedder.mean_*/std_*/swap_rb are not the (p-127.5)/127.5 RGB "
                            "convention the MobileFaceNet export was trained on; wrong values "
                            "degrade every score with no error (self-match stays 1.0000)");
     }

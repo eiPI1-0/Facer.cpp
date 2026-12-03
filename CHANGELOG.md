@@ -6,11 +6,45 @@ than a strict versioning scheme.
 
 ## Unreleased
 
+### Changed
+
+- **嵌入模型的输入契约换成逐通道仿射，旋钮相应重命名（breaking）。** 契约类型是
+  `facer::NetPreprocess`（`src/core/net_preprocess.hpp`）：`y[c] = (p[c] − mean_c) · inv_std_c`。
+  旋钮 `embedder.range_min` / `embedder.range_max` 被
+  `embedder.mean_r/g/b` + `embedder.std_r/g/b` 取代（`embedder.swap_rb` 不变），默认值
+  `127.5`/`127.5` = 原来的 `[-1,1]`。为什么换坐标而不是加旋钮：`(lo,hi)` 与 `(mean,std)` 是同一个
+  仿射族的两套坐标，而 `(mean,std)` 就是 model card 与训练代码写的那一套（insightface 的
+  `(p−127.5)/127.5`、torchvision 的 `Normalize([0.485,0.456,0.406],[0.229,0.224,0.225])`），
+  **抄 card 零算术**；旧的 `lo/hi` 逼用户做两步算术（`mean = −255·lo/(hi−lo)`、`std = 255/(hi−lo)`），
+  而且只能表达三通道共用的一个标量 —— `blobFromImage` 老签名的 `scalefactor` 是标量，表达不了
+  per-channel std，这正是上一轮给一份 ImageNet 归一化的导出时碰到的洞（当时只能用一条线性近似喂）。
+  新能力：**逐通道** mean/std，因此 torchvision 的 `Normalize` 可以逐字写进来。
+  两条规则消掉新坑：mean/std 按**模型看到的通道序**写（默认 `swap_rb=1` 即 RGB，`swap_rb=0` 就把
+  三元组反过来）；单位永远是 0–255 像素域，`validate_config` 把“抄 torchvision 忘乘 255”那个形状
+  （mean 全在 0..1、std 全 < 8）硬停并指名这条规则，`std ≤ 0` 也硬停。
+  **默认路径逐位不变**：默认契约走改造前那条 `blobFromImages(1/255)` + `(b−0.5)/0.5`，提前返回不进
+  新的仿射函数，由 `tests/preprocess.cpp` 穷举 u8 的 256 个取值断言 —— 实测锚点未动：`identify alice`
+  自匹配 `1.0000`、`compare alice↔bob = -0.027679`（OpenCV 5.1 上的那个数）、augmentation 基线
+  `+0.7418 / −0.0225 / +0.7642`。坐标改写本身也是量过的：同一个仿射用两套坐标喂同一份导出，
+  margin **都是 +0.612218**。非默认契约的代价是 3×112×112 个 float 两趟（<0.05 ms，<1% 的 4.5 ms
+  embed）。`gallery.idx` 的戳里 `range=` 换成 `mean=/std=`，所以旧索引会重建一次（有意）。
+  harness 的 flag 同步改名：`--embed-contract=<arcface|raw_pixels|zero_unit|imagenet>` /
+  `--embed-mean=r,g,b` / `--embed-std=r,g,b`；旧的 `--embed-range=lo:hi` 不静默接受，而是打印它
+  在新坐标下的等价写法。`Detector` 现在也用同一个类型描述自己的归一化（默认 `identity()`，与
+  改造前硬编码的 `blobFromImage(img, 1.0, size, Scalar())` 逐位等价），但**没有**加 detector 的
+  mean/std 旋钮 —— 目前没有一份 YuNet 导出需要它，类型先把路铺好。
+  顺手量了 per-channel 的收益（fused yunet 160×120、3 身份、12 warp + 原图、seed 12345、OpenCV 5.1）：
+  一份 ImageNet 归一化的 `mobilenetv2.onnx`，默认契约 margin `+0.5695`，真 per-channel 三元组
+  `+0.6106`，拟合到该三元组均值/方差的单标量 `+0.6122` —— 喂对契约比喂错高 `+0.041`，但
+  per-channel 相对好的单标量只多 `−0.0016`：同一份 harness 上 mobilefacenet 是 `+0.7642`，差距在
+  embedder 本身，不在预处理。表与结论在 `docs/models.md#swapping-the-embedder`。
+
 ### Added
 
 - **A/B harness 现在也能换 embedder（`tests/augmentation_ab.cpp`）。** 位置参数一字不改仍然成立
   （`<det_model> <det_w> <det_h> [data_dir]`），新增 `--embedder=` / `--embed-input=<WxH>` /
-  `--embed-range=<lo>:<hi>|signed_unit|zero_unit|raw_pixels` / `--embed-swaprb=0|1`。喂法走
+  `--embed-contract=<arcface|raw_pixels|zero_unit|imagenet>` / `--embed-mean=r,g,b` /
+  `--embed-std=r,g,b` / `--embed-swaprb=0|1`。喂法走
   `FeatureExtractor` 的**构造参数**（与生产路径同一个理由：注册发生在构造里），对齐窗口跟着
   embedder 的输入尺寸走（生产里是 `extractor.inputSize()`）。结果里多了特征维数与成功提取数；
   within 与 between 同时接近 1 时显式警告（喂错输入区间不报错，只把两个均值一起推高），

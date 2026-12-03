@@ -94,11 +94,17 @@ std::string base64_encode(const std::vector<uchar>& buf) {
 // Pipeline
 // ---------------------------------------------------------------------------
 
-EmbedderPreprocess embedder_preprocess(const PipelineConfig& cfg) {
-    EmbedderPreprocess pre;
-    pre.lo = cfg.embedder_range_min;
-    pre.hi = cfg.embedder_range_max;
-    pre.swap_rb = cfg.embedder_swap_rb != 0;
+NetPreprocess embedder_preprocess(const PipelineConfig& cfg) {
+    NetPreprocess pre;
+    // 通道序：mean_*/std_* 按**模型看到的**序写（默认 swap_rb=1 即 RGB），所以 [0] 总是
+    // 模型的第一个输入通道。std 必须 > 0（validate_config 拦在前），所以这里不防除零。
+    pre.mean[0]    = cfg.embedder_mean_r;
+    pre.mean[1]    = cfg.embedder_mean_g;
+    pre.mean[2]    = cfg.embedder_mean_b;
+    pre.inv_std[0] = 1.0 / static_cast<double>(cfg.embedder_std_r);
+    pre.inv_std[1] = 1.0 / static_cast<double>(cfg.embedder_std_g);
+    pre.inv_std[2] = 1.0 / static_cast<double>(cfg.embedder_std_b);
+    pre.swap_rb    = cfg.embedder_swap_rb != 0;
     return pre;
 }
 
