@@ -46,6 +46,18 @@ public:
     // （报告里写成 unreachable），否则会把外推当成测量。空分布返回 +2。
     double quantile(double q) const;
 
+    // AUC = P(本分布的一个样本 > other 的一个样本) + 0.5·P(相等)。
+    //
+    // 为什么要有它：换 embedder 时唯一不依赖阈值的比较就是这个数 —— 每个模型的分数
+    // 尺度不同（实测：同一语料上"FAR1:1 刚好为 0 的阈值"从 0.136 到 0.346 都有），所以
+    // 在固定阈值（例如线上那个 0.45）下比通过率，比的是"阈值有没有跟着换"，不是模型。
+    // AUC 只问"随机一对真对 与 随机一个冒充对，谁更高"，尺度无关。
+    //
+    // 直接由两个直方图算：O(kBins)，不留每对分数（百万级对不必驻内存）。代价是分箱
+    // 粒度 —— 同一 bin 内按 0.5 记（mid-rank 惯例），误差 <= 一个 bin 宽 = 0.0005，
+    // 远小于模型自身噪声。this = 真对分布，other = 冒充分布。
+    double auc(const ScoreDist& other) const;
+
 private:
     static int bin_of(double x);
     std::vector<unsigned long long> h_;   // kBins+1 个（两端溢出各归一个 bin）
@@ -86,14 +98,34 @@ struct EvalReport {
 
     double eer_thresh = 0.0;   // 等误率点（FAR == FRR），1:1 语义
     double eer_rate = 0.0;
+    double auc11 = 0.0;        // genuine11 vs impostor11：尺度无关的模型比较
 
     std::vector<EvalRow> rows;
+
+    // 一个"匹配 FAR 的工作点"：先按**冒充分布**定出达到 target_far 的阈值，再看真对在
+    // 那个阈值上能过多少。这才是跨模型的比较口径 —— 两边花同一个误接受预算，比的是
+    // 通过率；固定阈值下比的是阈值合不合那个模型的噪声尺度（换 embedder 不换阈值，
+    // 结论会反：实测 edgeface_xs 在 t=0.45 上过 0.727，在它自己的 FAR=5e-3 点上过 0.955）。
+    struct MatchedFarRow {
+        double target_far;     // 要求的 1:1 误接受率
+        double thresh;         // impostor11.quantile(target_far)；> 1 表示不可达
+        double measured_far;   // 该阈值下实测 FAR1:1（分箱取整，只会更严不会更松）
+        double pass_11;        // 1 - FRR1:1
+        double pass_1n;        // 1 - FRR1:N，按**联合**事件算（与 rows 同一条规则）
+        bool   reachable;      // 该 FAR 是否被样本量支持（false = 纯外推，不是测量）
+    };
+    // 阈值由冒充分布定、通过率由真对分布定，两者都来自本报告，不另开数据通路。
+    std::vector<MatchedFarRow> matched_far(const std::vector<double>& target_fars) const;
 
     // 独立性模型下，1:N（gallery 规模 n）达到 target FAR 所需的阈值：
     //   FAR(n, t) = 1 - (1 - p(t))^n,  p(t) = 单对误接受率
     // 用于回答"我的库从 200 人涨到 20 万人时阈值该定多少"。实测 far_1n 会同时给出，
     // 两者对不上就说明存在独立性之外的因素（例如 LFW 里同名不同人/同一人不同名）。
     double thresh_for_far(double target_far, size_t gallery_n) const;
+
+    // 报告默认扫描的匹配-FAR 目标：与"threshold for a target FAR"那一节同一组点，
+    // 免得两份表用两套坐标、读的人对不上号。
+    static constexpr double kMatchedFarTargets[4] = {1e-2, 1e-3, 1e-4, 1e-5};
 
     // 人读表格（含模型阈值建议列）。gallery_n 用于表头与 1:N 实测列的语义说明。
     std::string to_text(size_t gallery_n) const;

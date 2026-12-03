@@ -236,6 +236,16 @@ reference margin measured in the same run on the same identities and the same wa
 `edgeface_xs` 0.86× → 0.84× and a non-FR backbone 0.76× → 0.75× across the two corpora, while the
 absolutes moved by 2.5×.
 
+That harness answers "is this embedder's feature space separable at all" — a 1:1 statement. It
+cannot rank embedders for `identify`, which is 1:N, and it is not where the model ordering
+belongs: at a fixed 0.45 the default MobileFaceNet looks best on our corpus, while at a matched
+false-accept budget two other exports beat it — because the threshold that zeroes the impostor
+tail sits at 0.15 for one export and 0.40 for another. Model ranking is therefore `evaluate`'s
+job: read its **AUC** and **matched-FAR** rows, and treat any embedder swap as incomplete until
+`recognize.thresh` has been re-derived from the new export's impostor tail. Method, the measured
+table and what is signal at that sample size:
+[evaluation.md → Comparing embedders](evaluation.md#comparing-embedders-matched-far-not-a-fixed-threshold).
+
 ---
 
 ### Which OpenCV version

@@ -52,6 +52,18 @@ double ScoreDist::quantile(double q) const {
     return -1.0;   // q >= 1：全分布都满足
 }
 
+double ScoreDist::auc(const ScoreDist& other) const {
+    if (!n_ || !other.n_ || h_.empty() || other.h_.empty()) return 0.0;
+    // bin 0 = 最低分。扫到 bin i 时 below = other 在 i 以下的样本数，所以
+    // h_[i]·(below + 0.5·other.h_[i]) 就是“本分布落在 i 的样本”赢（+平手半分）的对数。
+    long double below = 0.0, wins = 0.0;
+    for (int i = 0; i <= kBins; ++i) {
+        wins += static_cast<long double>(h_[i]) * (below + 0.5L * static_cast<long double>(other.h_[i]));
+        below += static_cast<long double>(other.h_[i]);
+    }
+    return static_cast<double>(wins / (static_cast<long double>(n_) * static_cast<long double>(other.n_)));
+}
+
 // ---------------------------------------------------------------------------
 // 评测
 // ---------------------------------------------------------------------------
@@ -118,6 +130,31 @@ double EvalReport::thresh_for_far(double target_far, size_t gallery_n) const {
     return impostor11.quantile(p);
 }
 
+std::vector<EvalReport::MatchedFarRow>
+EvalReport::matched_far(const std::vector<double>& target_fars) const {
+    std::vector<MatchedFarRow> out;
+    out.reserve(target_fars.size());
+    for (const double q : target_fars) {
+        MatchedFarRow r;
+        r.target_far   = q;
+        r.thresh       = impostor11.quantile(q);
+        r.measured_far = impostor11.tail(r.thresh);
+        // “达到这个 FAR 的阈值”必须把至少一个实测冒充对挡在它之上，否则那个 FAR 是
+        // 外推而不是测量（与报告里 unreachable 同一条定义）。FAR=0 永远不可测。
+        r.reachable    = r.thresh <= 1.0 && r.measured_far > 0.0;
+        r.pass_11      = genuine11.tail(r.thresh);
+        // 1:N 的通过是**联合**事件：自己得分 >= t 且自己不是被别人压过的（与 rows 里
+        // frr_1n 同一条规则，只是取补集）。
+        size_t ok = 0;
+        for (const auto& p : one_n) {
+            if (static_cast<double>(p.first) >= r.thresh && p.first > p.second) ++ok;
+        }
+        r.pass_1n = one_n.empty() ? 0.0 : static_cast<double>(ok) / static_cast<double>(one_n.size());
+        out.push_back(r);
+    }
+    return out;
+}
+
 EvalReport evaluate_dataset(const std::vector<EvalPerson>& people,
                             const std::vector<double>& thresholds) {
     EvalReport rep;
@@ -181,6 +218,8 @@ EvalReport evaluate_dataset(const std::vector<EvalPerson>& people,
         }
     }
 
+    rep.auc11 = rep.genuine11.auc(rep.impostor11);
+
     std::vector<double> ts = thresholds;
     if (ts.empty()) {
         for (double t = 0.05; t < 1.0; t += 0.05) ts.push_back(t);
@@ -207,7 +246,10 @@ std::string EvalReport::to_text(size_t gallery_n) const {
     std::ostringstream o;
     o << "identities=" << persons << "  gallery_photos=" << gallery_photos
       << "  probe_photos=" << probe_photos << "  gallery_size(1:N)=" << gallery_n << "\n";
-    char buf[128];
+    // 256 不是宽裕：snprintf **静默截断**，128 时下面那条 measurement-resolution 说明被
+    // 砍在 "this sample can certify" 处、连同结尾换行一起丢，表格与它粘成一行（实测）。
+    // 加行前先数一遍字节，或者用 ostringstream。
+    char buf[256];
     std::snprintf(buf, sizeof buf, "genuine 1:1  mean=%.4f  n=%zu\n",
                   genuine11.mean(), genuine11.count());
     o << buf;
@@ -222,6 +264,45 @@ std::string EvalReport::to_text(size_t gallery_n) const {
     o << buf;
     std::snprintf(buf, sizeof buf, "EER (1:1): threshold=%.4f at rate=%.5f\n\n",
                   eer_thresh, eer_rate);
+    o << buf;
+
+    // 尺度无关的那一行：它只问"随机一对真对能不能赢过随机一个冒充对"，所以与每个
+    // 模型的分数尺度无关。写在这里而不是只写在文档里：下一句就是阈值表，而
+    // 阈值表不能拿来做跨模型比较（阈值合的是当前模型的噪声尺度）。
+    std::snprintf(buf, sizeof buf,
+                  "\nAUC (1:1 genuine vs impostor) = %.4f   [scale-free: the comparison that"
+                  " does not depend on the threshold]\n\n", auc11);
+    o << buf;
+
+    // 匹配-FAR 工作点：阈值由**冒充分布**定，通过率由**真对分布**读。两边花同一个误接受
+    // 预算，比的是通过率——这才是跨模型的那张表。固定阈值下比出的排序，很大一部分是
+    // "阈值有没有跟着换"（实测：edgeface_xs 在 t=0.45 只过 0.727，在自己 FAR=5e-3 点上过 0.955）。
+    o << "matched-FAR operating points (the threshold is set by the impostor tail at the target\n"
+         "FAR; both pass rates are then read at that same threshold; pass = 1 - FRR, 1:N is the\n"
+         "joint event, same rule as the table below):\n";
+    std::snprintf(buf, sizeof buf,
+                  "target FAR1:1   thresh   measured FAR1:1    pass 1:1    pass 1:N   indep FAR1:N(n=%zu)\n",
+                  gallery_n);
+    o << buf;
+    const std::vector<double> targets(kMatchedFarTargets, kMatchedFarTargets + 4);
+    for (const auto& m : matched_far(targets)) {
+        if (!m.reachable) {
+            std::snprintf(buf, sizeof buf, "%13.1e   unreachable%12s%12s%12s%12s%16s\n",
+                          m.target_far, "", "", "", "", "");
+            o << buf;
+            continue;
+        }
+        std::snprintf(buf, sizeof buf, "%13.1e   %6.4f   %13.6f   %10.4f   %10.4f   %14.3e\n",
+                      m.target_far, m.thresh, m.measured_far, m.pass_11, m.pass_1n,
+                      one_n_far_from_pair_rate(m.measured_far, gallery_n));
+        o << buf;
+    }
+    // 与下面那一节同一个分辨下限：一个冒充对 = 1/n 的尾概率，更小的目标分不出。
+    const double one_pair = impostor11.count() ? 1.0 / static_cast<double>(impostor11.count()) : 0.0;
+    std::snprintf(buf, sizeof buf,
+                  "a target below one impostor pair (%.3e of the 1:1 tail, %zu pairs) is"
+                  " extrapolation, not measurement: those rows print unreachable.\n\n",
+                  one_pair, impostor11.count());
     o << buf;
 
     o << "thresh   FAR1:1     FRR1:1     FAR1:N     FRR1:N\n";

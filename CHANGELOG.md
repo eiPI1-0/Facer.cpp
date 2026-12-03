@@ -54,6 +54,16 @@ than a strict versioning scheme.
 
 ### Added
 
+- **`evaluate` 报告里新增 AUC 与匹配-FAR 工作点（`src/app/evaluation.*`）。** 新块先按**冒充分布**
+  定出达到目标 FAR 的阈值，再在同一阈值上读 1:1 与 1:N（联合事件）的通过率；AUC 由两个直方图
+  直接算（O(kBins)，不留每对分数，平手按 mid-rank 半分）。
+  为什么不是“固定阈值下比通过率”：同一语料上五个 embedder 的“FAR1:1 刚好为 0 的阈值”从
+  0.14 到 0.40 都有，所以 t=0.45 下的排序比的是“换模型时有没有换阈值”。实测翻序：
+  默认 mobilefacenet 在 0.45 上过 0.773、edgeface_xs 过 0.727；在自己 FAR1:1=1e-2 点上
+  各过 0.864 / **0.955**。不可达的目标（低于一个冒充对、或分数并列挡住了）仍打
+  `unreachable`，不伪报一个精确到 1e-4 的数。`tests/evaluation.cpp` 钉住：分离/并列/反向的 AUC
+  精确值、平台的下边缘、并列使细 FAR 不可测。
+
 - **A/B harness 现在也能换 embedder（`tests/augmentation_ab.cpp`）。** 位置参数一字不改仍然成立
   （`<det_model> <det_w> <det_h> [data_dir]`），新增 `--embedder=` / `--embed-input=<WxH>` /
   `--embed-contract=<arcface|raw_pixels|zero_unit|imagenet>` / `--embed-mean=r,g,b` /
@@ -67,6 +77,11 @@ than a strict versioning scheme.
   `--embed-range=raw_pixels` 把它打成 within +0.987 / between +0.959 并触发警告 —— 警告会自己响。
 
 ### Fixed
+
+- **`evaluate` 报告里的 snprintf 静默截断（`char buf[128]` → `256`）。** 那条
+  `measurement resolution: ...` 说明被砍在 "this sample can certify" 处，连同结尾换行一起丢，
+  下一节表头与它粘成一行（输出里可直接看到）。现在报告里最长的一行远小于缓冲区，
+  `tests/evaluation.cpp` 断言“没有任何一行接近缓冲区上限”与“那句说明是完整的”。
 
 - **OpenCV 5 的两处兼容修复。5.1.0 下 `make` 干净、`ctest` 6/6、fused 头 `alice` 自匹配 1.0000、
   per-level 2023mar@320 `det 0.9276`。** 两条改动都在 5.1 上编译并跑过；第一条**也**在切到 5 之前的

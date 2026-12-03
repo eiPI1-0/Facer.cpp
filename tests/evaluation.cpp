@@ -1,6 +1,6 @@
 // 阈值评测（evaluation）的回归测试 —— 不需要模型，不需要数据。
 //
-// 为什么值得一个测试文件：这里锁的四条都是"算错不会报错、只会给出一份看起来正常的
+// 为什么值得一个测试文件：这里锁的每一条都是"算错不会报错、只会给出一份看起来正常的
 // 阈值表"的东西，而那份表会直接变成线上 recognize.thresh：
 //   1. 1:N 的失败是**联合**事件：本人分数够但别人更高，也是"没返回正确身份"。只看
 //      边际分布（本人 < t）会把这种失败算成正确。
@@ -15,10 +15,17 @@
 //      测试里还钉住了它与 LFW 实测行的差距（模型 0.0114 vs 实测 0.0131）——独立性
 //      是理想化，同一个注册记录会出现在多个冒充对里。不记这个差，下一个人就会把
 //      模型值当成实测值去设阈值。
+//   6. AUC 与匹配-FAR 工作点（换 embedder 的唯一正确口径）：它们算错不会报错，只会把
+//      "哪个模型好"反过来。两个模型的"FAR=0 所需阈值"在同一语料上能从 0.136 到 0.346，
+//      所以在固定阈值下比通过率比的是阈值、不是模型。平手给半分（mid-rank）也在这里钉住。
+//   7. 报告的 snprintf 缓冲区：128 字节时那条 measurement-resolution 说明被静默砍在半句上，
+//      表头与它粘成一行。截断不报错，只会让报告读起来像是输出坏了。
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -77,6 +84,78 @@ void check_score_dist() {
     facer::ScoreDist capped;
     capped.add(1.0f);   // 分数域上端本身有样本：FAR=0 在此不可达
     check(capped.quantile(0.0) > 1.0, "quantile(0) with a sample at the domain edge = unreachable");
+}
+
+// AUC 与匹配-FAR 工作点：换 embedder 时唯一不依赖阈值的比较。
+// 钉住它们的原因：这两个数一旦算错不会报错，只会把"哪个模型好"的结论反过来；
+// 而那个结论现在直接进 docs/models.md 与 embedder 选型。
+void check_auc_and_matched_far() {
+    // AUC 层：已知集合上的精确值（不是"看起来合理"）。
+    facer::ScoreDist g_hi, i_lo;
+    for (float v : {0.90f, 0.80f}) g_hi.add(v);
+    for (float v : {0.10f, 0.20f}) i_lo.add(v);
+    check(near(g_hi.auc(i_lo), 1.0), "AUC = 1 when the two distributions are separated");
+    check(near(i_lo.auc(g_hi), 0.0), "AUC = 0 for the same pair read backwards");
+
+    facer::ScoreDist t1, t2;
+    t1.add(0.5f); t2.add(0.5f);
+    check(near(t1.auc(t2), 0.5), "identical distributions -> AUC 0.5 (ties get half credit)");
+
+    facer::ScoreDist g_mix, i_mix;
+    g_mix.add(0.90f); g_mix.add(0.50f);
+    i_mix.add(0.50f); i_mix.add(0.10f);
+    // (0.9>0.5)+(0.9>0.1)+半(0.5=0.5)+(0.5>0.1) = 3.5 / 4
+    check(near(g_mix.auc(i_mix), 0.875), "AUC = 3.5/4 with one tie and one loss");
+    check(near(g_mix.auc(i_mix) + i_mix.auc(g_mix), 1.0), "AUC(a,b) + AUC(b,a) = 1 (mid-rank ties)");
+
+    facer::ScoreDist empty;
+    check(empty.auc(g_hi) == 0.0 && g_hi.auc(empty) == 0.0, "empty distribution -> AUC 0, no NaN");
+
+    // 报告层：4 个人在 0/40/80/120°，探针偏移 +3°（所以真对都是 cos3=0.9986）。
+    // impostor = 12 对，分三堆：3×cos37(0.7986)、3×cos43(0.7314)、2×cos77(0.2249)、
+    // 2×cos83(0.1219)、1×cos117、1×cos123。拿它们能钉住三件事：
+    //   - 阈值取的是**达到该 FAR 的最宽松**那个（平台下边缘），不是堆的中心；
+    //   - 分数并列让细的 FAR 目标不可测：最大那堆是 3 个并列，"12 对里恰好 1 对"根本
+    //     不存在（要么 3 对要么 0 对）—— 那不是样本不够，是并列；
+    //   - FAR=0 永远不可测。
+    std::vector<facer::EvalPerson> ps;
+    for (int k = 0; k < 4; ++k) {
+        facer::EvalPerson p;
+        p.name = "p" + std::to_string(k);
+        p.gallery = {dir(40.0 * k)};
+        p.probe = {dir(40.0 * k + 3.0)};
+        ps.push_back(p);
+    }
+    const auto rep = facer::evaluate_dataset(ps);
+    check(near(rep.auc11, 1.0), "report AUC = 1 when every genuine pair beats every impostor");
+    check(rep.impostor11.count() == 12 && rep.genuine11.count() == 4,
+          "pair counts for the matched-FAR fixture (12 impostor / 4 genuine)");
+
+    const auto rows = rep.matched_far({0.5, 0.25, 1.0 / 12.0, 0.0});
+    check(rows.size() == 4, "matched_far returns one row per target");
+    // 0.5 在 (cos43, cos37] 上是个平台（那 6 对），quantile 给平台下边缘 0.2250：
+    // 同一 FAR 预算下通过率最高的点，而不是堆中心。
+    check(rows[0].reachable && near(rows[0].measured_far, 0.5) && near(rows[0].thresh, 0.2250, 0.0006),
+          "FAR1:1=0.5 -> the most permissive threshold meeting it (just above cos77), measured FAR exact");
+    check(rep.impostor11.tail(rows[0].thresh - 0.0006) > 0.5,
+          "one bin lower and that FAR is already exceeded (the threshold really is the edge)");
+    check(near(rows[0].pass_11, 1.0) && near(rows[0].pass_1n, 1.0),
+          "pass rates are read at that threshold, not at the model default");
+    check(rows[1].reachable && near(rows[1].measured_far, 0.25) && near(rows[1].thresh, 0.7315, 0.0006),
+          "FAR1:1=0.25 -> just above cos43, leaving exactly the 3 cos37 pairs");
+    check(!rows[2].reachable && !rows[3].reachable,
+          "one-pair FAR and FAR=0 are extrapolation here: the top impostor cluster is 3-way tied");
+
+    // 报告里必须带这两块，并且不能因 snprintf 静默截断而碎行（曾实测：128 字节的 buf
+    // 把"measurement resolution"那句砍在 "this sample can certify"，表头与它粘成一行）。
+    const std::string text = rep.to_text(3);
+    check(text.find("AUC (1:1 genuine vs impostor)") != std::string::npos, "report prints the AUC line");
+    check(text.find("matched-FAR operating points") != std::string::npos, "report prints the matched-FAR block");
+    check(text.find("can certify at n=") != std::string::npos, "resolution line is complete (the 128-byte truncation is gone)");
+    size_t longest = 0;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line); ) longest = std::max(longest, line.size());
+    check(longest < 256, "no report line reaches the snprintf buffer (silent truncation)");
 }
 
 // 1:N 的联合事件：本人分数够、但别人更高 —— 1:1 表里"正确接受"，1:N 表里必须记失败。
@@ -275,6 +354,8 @@ void check_readiness_encoding() {
 int main() {
     std::printf("ScoreDist\n");
     check_score_dist();
+    std::printf("AUC / matched-FAR (the model comparison that does not use a threshold)\n");
+    check_auc_and_matched_far();
     std::printf("1:N is a joint event\n");
     check_one_n_is_joint();
     std::printf("gallery fusion rule\n");

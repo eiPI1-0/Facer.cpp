@@ -53,6 +53,48 @@ Two columns and one word are there deliberately:
   FAR below 1/(pairs) cannot be certified — only extrapolated. The report says `unreachable`
   and prints the certifiable floor instead of inventing a confident number.
 
+### Comparing embedders (matched FAR, not a fixed threshold)
+
+The same report is the tool for choosing *which* embedder — but the columns that compare
+models are not the threshold table. Every model puts its impostor tail somewhere else: on our
+corpus, across five exports, the first threshold (on the report's 0.05 grid) at which the 1:1
+false-accept rate reaches zero moves between **0.15** and **0.40**. Scoring two embedders at a
+fixed threshold therefore compares "did you re-threshold after the swap" as much as it
+compares the models. Two printed numbers do the comparison honestly:
+
+- **AUC** — P(a genuine pair outscores an impostor pair), ties half credit. Scale-free, and
+  computed straight from the two histograms (bin 0.0005), so it differs from a raw-pair
+  computation by ≤ 1e-4 (measured: 0.9785 vs 0.9784).
+- **matched-FAR operating points** — for each target FAR, the threshold is set by the impostor
+  tail (the *most permissive* threshold meeting that FAR, which is the one with the highest
+  pass rate), then both pass rates are read at that same threshold. Same false-accept budget
+  on both sides, so the pass rate is the thing being compared.
+
+Measured on the local corpus (23 identities, 11 with held-out photos; 1 enrolled + 2 held out
+per identity → 22 probes, 220 impostor pairs; detector 160×120, `display.rfactor 6`,
+OpenCV 5.1.0; MobileNetV2's row uses its own ImageNet `mean/std`, which is what that export wants):
+
+| embedder | AUC | t at FAR1:1 = 1e-2 | pass 1:1 | pass 1:N | pass at t=0.45 | first t with FAR1:1 = 0 |
+|---|---|---|---|---|---|
+| MobileFaceNet (default) | 0.9791 | 0.3205 | 0.864 | 0.864 | 0.773 | 0.40 |
+| EdgeFace-XS (γ0.6) | **0.9921** | 0.2460 | **0.955** | 0.955 | 0.727 | 0.30 |
+| EdgeFace-XXS | 0.9784 | 0.2955 | 0.818 | 0.818 | 0.591 | 0.35 |
+| LVFace-T (Glint360K) | 0.9776 | 0.1320 | **0.955** | 0.955 | 0.591 | 0.15 |
+| MobileNetV2 (non-FR backbone) | 0.9851 | 0.2480 | 0.818 | 0.818 | 0.636 | 0.40 |
+
+Read the ranking off the matched-FAR columns, not the `0.45` column: at 0.45 the default looks
+best, and at a matched 1% false-accept budget two other exports beat it by ~9 points — while
+needing a threshold 0.1–0.2 lower. That is the whole point of the last column: **after any
+embedder swap, re-derive `recognize.thresh` from that export's impostor tail** (the matched-FAR
+row, or `thresh_for_far`) — carrying the old one over is a measurement error, not a detail.
+
+How much of this table is signal, by the report's own arithmetic: 22 probes put the pass-rate
+resolution at 1/22 ≈ 0.045, and 220 pairs mean only FAR ≥ 4.5e-3 is certifiable (the report
+prints `unreachable` for the 1e-3/1e-4/1e-5 rows here). A 0.955-vs-0.864 gap is **two probes**:
+enough to say "re-threshold, then re-measure, before assuming the default is best", not enough
+to pick a model. Pick on LFW-scale data; use a corpus this size to catch a swap that broke
+something.
+
 Every shell that holds a gallery estimates this at startup **from the gallery itself** — no
 dataset needed, because every cross-person pair inside it *is* an impostor pair:
 
