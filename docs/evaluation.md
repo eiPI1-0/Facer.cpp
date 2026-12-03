@@ -14,31 +14,36 @@ and keeping the maximum. So the false-accept rate is a property of the gallery s
 just of the threshold: a per-pair false-accept rate of 1% means ~99.7% against a 610-person
 gallery (1 − 0.99^609). That is arithmetic, not a prediction.
 
-Measured on LFW (deepfunneled) through the **production** path — YuNet detection, landmark
-alignment, MobileFaceNet, the same letterbox canvas, the same enrollment fusion — with
-photos held out of enrollment (`./facer evaluate <dataset>`). **MobileFaceNet, not the current
-default**: these rows predate the 2026-12-03 default change, the umass LFW host does not resolve
-from the machine that made the change, and a cross-embedder table would silently mix two models
-(`--set paths.embedder_model=models/mobilefacenet.onnx` reproduces them; how to compare a
-different embedder to the same FAR is
-[Comparing embedders](#comparing-embedders-matched-far-not-a-fixed-threshold)):
+Measured on LFW through the **production** path — YuNet detection, landmark alignment, the
+configured embedder, the same letterbox canvas, the same enrollment fusion — with photos held
+out of enrollment (`./facer evaluate <dataset>`). Both embedders, same identities, same held-out
+probes: 600 of the 610 LFW identities that have >= 4 photos (sampled with `--seed 12345`), 2
+enrolled + 2 held out per person, so the 1:N gallery is N=600 and the 1:1 tail rests on
+1,437,600 impostor pairs. OpenCV 5.1.0, `lfw/` (the original 5749-identity packaging, not a
+funneled variant):
 
-| thresh | 1:1 FAR | 1:1 FRR | 1:N FAR, N=610 | 1:N FAR, N=1680 | 1:N FRR, N=610 |
+| embedder | thresh | 1:1 FAR | 1:1 FRR | 1:N FAR (N=600) | 1:N FRR |
 |---|---|---|---|---|---|
-| 0.20 (old default) | 1.26e-2 | 0.022 | **0.997** | **1.000** | 0.017 |
-| 0.30 | 1.36e-3 | 0.027 | 0.548 | 0.817 | 0.019 |
-| 0.40 | 8.6e-5 | 0.041 | 0.068 | 0.122 | 0.023 |
-| 0.45 (default) | 1.9e-5 | 0.057 | 0.013 | 0.030 | 0.026 |
-| 0.50 | 3.4e-6 | 0.088 | 0.0016 | 0.011 | 0.040 |
-| 0.55 | 3.4e-6 | 0.140 | 0.0008 | 0.0054 | 0.065 |
+| **EdgeFace-XS (default)** | 0.20 (the old default) | 2.8e-2 | 0.026 | **1.000** | 0.018 |
+| | 0.30 | 1.9e-3 | 0.030 | 0.684 | 0.018 |
+| | 0.40 | 6.0e-5 | 0.043 | 0.052 | 0.023 |
+| | **0.45 (default)** | **1.0e-5** | 0.062 | **0.0092** | 0.033 |
+| | 0.55 | 3e-6 | 0.145 | 0.0017 | 0.077 |
+| MobileFaceNet (pre-v1.6 default) | 0.20 | 1.26e-2 | 0.027 | 0.995 | 0.018 |
+| | **0.45** | 1.8e-5 | 0.060 | **0.0183** | 0.032 |
 
-The 1:1 columns and the two N=610 columns come from **one** run; the N=1680 column comes from
-the second run below it (fewer enrolled photos per person, so its 1:1 tail is slightly thinner).
-1:1 EER sits at threshold ≈ 0.18, rate ≈ 4.1% in the 610-identity run. Two runs over disjoint identity sets
-(610 identities × 2 enrolled photos; 1680 × 1, a disjoint set) put the 1:1 FAR within ~2% of
-each other at every threshold (1.88e-5 vs 1.84e-5 at 0.45) and the 1:1 FRR within ~13%. So the
-*shape* belongs to the model; the decimals belong to the sample — which is why the last column is
-rounded to two significant figures.
+The 0.45 row is the shipped operating point: **at 600 people, about 1 in 100 strangers is matched
+somebody** with the current default, and the old 0.20 default matches essentially all of them.
+That is the number `recognize.thresh` exists to control - and it is a *measured* number, not the
+independence model (the model's own estimate for the same run: 4.5e-1 at a 1e-3 1:1 target).
+
+Both EERs sit near 2.6% (default: 0.0258 at t=0.2031; MobileFaceNet: 0.0258 at t=0.1658), and
+the two embedders are within ~1 pt of each other at every 1:1 threshold above 0.20 - the same
+"no measurement on this machine separates them at 0.45" result the 24-identity matched-FAR
+comparison gave, now on LFW. An earlier run on a *disjoint* set (1680 identities, 1 enrolled
+photo, the deepfunneled packaging) put the 1:1 FAR at 1.9e-5 for MobileFaceNet at 0.45 versus
+1.8e-5 here: same model, different sample, ~5% apart. The *shape* belongs to the model; the
+decimals belong to the sample.
 
 `0.45` is where the trade steepens: 0.20 → 0.45 cuts the 610-person false-accept rate 76×
 for +0.9 pt of rejections, while 0.45 → 0.55 cuts it another 16× and *doubles* the
@@ -207,19 +212,43 @@ To get a number that applies to *your* population, measure on your own photos:
 # identities deterministically.
 ```
 
-Provenance of the table above, so it is checkable rather than folklore — the numbers come from
-these two runs (the original `vis-www.cs.umass.edu/lfw` host does not answer from this machine,
-so the corpus is the ModelScope re-host of the Kaggle LFW package: dataset
-`Composable/labeled_faces_in_the_wild`, file `LFW人脸数据集.zip`, which contains
-`lfw-deepfunneled/`):
+Provenance of the table above, so it is checkable rather than folklore. The corpus is a local
+copy of LFW in its original packaging (`lfw/<Identity>/<Identity>_NNNN.jpg`, 5749 identities,
+with `pairs.txt` and `lfw_test_pair.txt` beside it); the machine that refreshed these numbers
+cannot reach `vis-www.cs.umass.edu`, so the copy was supplied by hand and every number below was
+produced by these two commands (no weights in CI - these stay hand-run):
 
 ```sh
-# 610 identities (those with >= 4 photos): 2 enrolled, 2 held out
-./facer evaluate <path>/lfw-deepfunneled --workers 8 --csv lfw_eval.csv
-# 1680 identities (those with >= 2 photos): 1 enrolled, 1 held out
-./facer evaluate <path>/lfw-deepfunneled --workers 8 --gallery-photos 1 --probe-photos 1 \
-    --csv lfw_eval_1680.csv
+# 1:N held-out: 600 sampled identities, 2 enrolled + 2 held out, both embedders
+./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600     --matched-far 0.01,0.001 --workers 10
+./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600     --set paths.embedder_model=models/mobilefacenet.onnx --workers 10
+
+# 1:1 pair protocol (the protocol published LFW accuracies use) - see the section below
+./facer evaluate <path>/lfw --pairs <path>/pairs.txt --workers 10
 ```
+
+### The pair protocol: `--pairs` (the 1:1 number the literature reports)
+
+`./facer evaluate <dataset> --pairs=<pairs.txt>` scores the 6000 official pairs instead of
+building a gallery: 3000 same-identity, 3000 different-identity, ten folds, nothing enrolled.
+It is the only number in this repository comparable with published LFW accuracies, and the
+report says so next to the numbers rather than in a footnote - pair rates are **1:1** statements
+and bound nothing about `recognize.thresh`'s 1:N behaviour.
+
+Measured here, same production path, 4720 unique images, none skipped:
+
+| embedder | EER (1:1) | at threshold | AUC | best fold-mean accuracy | accuracy at 0.45 |
+|---|---|---|---|---|---|
+| **EdgeFace-XS (default)** | **0.02633** | 0.2088 | 0.9877 | 0.9837 +/- 0.0055 (t=0.30) | 0.9682 |
+| MobileFaceNet | 0.02533 | 0.1555 | 0.9886 | 0.9833 +/- 0.0049 (t=0.25) | 0.9705 |
+
+Two properties of this harness are worth knowing before quoting it. First, the same pair set in a
+*different packaging* (`lfw_test_pair.txt`, which has no header and puts the label at the end of
+the line) reproduces AUC 0.9877 and EER 0.02633 @ 0.2088 exactly - that cross-check is what makes
+the parser's three accepted line shapes trustworthy, because a mis-parsed 4-field line silently
+drops exactly half the impostor pairs and then reports accuracy 1.0 with an empty 1:1 tail.
+Second, fold means come with the sample std: the spread across folds is +-0.01 on FAR at a fixed
+threshold, so a single fold is not a measurement.
 
 LFW is not your population: it is webcam-quality, near-frontal, and enrolled from a single
 photo per person in the second run. Treat the *shape* (how steeply FAR falls, how far 1:1 and

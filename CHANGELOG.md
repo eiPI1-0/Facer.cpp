@@ -4,6 +4,43 @@ Notable changes to this repository. The format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses release tags rather
 than a strict versioning scheme.
 
+## Unreleased
+
+### Fixed
+
+- **`evaluate` 的 EER 行不再能把"没找到交叉"报成 `threshold=0.0000 at rate=0.00000`。** 那次阅读
+  起来像"这个模型零误率"，实际是扫描没结果、打印了默认初始值。两个独立的错：交叉判定用相邻 bin
+  交叉相减（跨身份重复照片会在同一个分数上堆几千对，FAR 在一个 0.0005 的 bin 内掉 0.02，两个因子
+  同时翻回同号 -> 交叉整个被吞掉），以及 rate 取两 bin 的四值平均（等价于硬假定 w=0.5，陡尾巴上
+  偏 2 倍：合成尖峰 0.02889 vs 真值 0.01374）。现在判定只看同一个 bin 自己的 D(t)=FRR1:1-FAR1:1，
+  FAR 与 FRR 在同一个 t* 上插值；扫不到就明写 "no crossing ... not: zero error rate"。
+  扫描抽成纯函数 `eer_11`，`tests/evaluation.cpp` 加 14 条断言（含复刻线上症状的**双尖峰**用例）。
+  变异验证：换回旧判定 -> 6 条失败；换回四值平均 -> 2 条失败。AUC、matched-FAR、阈值网格未动。
+
+### Added
+
+- **`./facer evaluate <dataset> --pairs=<pairs.txt>`：LFW 官方 pair 协议（1:1）。** 之前所有评测都是
+  "按身份自己留出照片"，而论文里的 LFW 准确率用的是 pair 协议；没有它，文档里的 LFW 数字永远是
+  转引。接受三种排版（`name idx [idx]`、`label imgA imgB`、`pathA pathB label`），10 fold 报
+  mean +/- std 与逐 fold，合并后给 AUC/EER，并把"这些是 1:1 率、不约束 `recognize.thresh` 的 1:N
+  误接受"印在数字旁边。解析/切 fold/算率都是纯函数（无权重、ctest 覆盖）；`--folds` 可覆盖头行声明。
+  两个不会报错的错法被钉进测试：4 字段的真实排版是 `name idx name idx`（写成 `name name idx idx`
+  会丢掉整整一半跨身份对，报告于是只剩同身份对 -> FAR 无定义、准确率 1.0，开发过程中真的踩到），
+  以及 fold 分块是 `2*per_fold_per_class`、尾部余对并进最后一 fold。
+
+### Measured（LFW，原图打包 `lfw/`，5749 身份；本机手跑，CI 不下权重）
+
+- 留出 1:N（600 身份抽样、每人 2 注册 + 2 留出、库 N=600、1,437,600 冒充对，OpenCV 5.1.0）：
+  默认 `recognize.thresh: 0.45` 下 **EdgeFace-XS 错接受 0.92% / 错拒绝 3.3%**（MobileFaceNet 1.83% / 3.2%）；
+  旧的 0.20 阈值是 **100% 错接受**。AUC 0.9875 vs 0.9876，EER 0.0258（t 0.2031 vs 0.1658）。
+- 官方 pair 协议（6000 对 / 10 fold，4720 张唯一图片，0 丢弃）：**EER 2.63% @ t 0.209 / AUC 0.9877 /
+  最佳 fold 平均准确率 98.37% @ t 0.30**；MobileFaceNet 2.53% @ t 0.156 / 0.9886 / 98.33%。
+  同一 pair 集的另一种打包（`lfw_test_pair.txt`，无 header、标签在行尾）给出**完全相同**的 AUC 与 EER，
+  这是对解析器的真实数据交叉验证。
+- 结论与 24 身份公开语料一致：**0.45 下两个模型分不开**（0.92% vs 1.83%），差别在远尾的冒充均值，
+  代价是每脸 1.9 倍耗时。README 与 `docs/`、`docs/models.md` 里的 LFW 行已从"MobileFaceNet 转引"
+  换成本机实测（两模型同一身份样本、同一留出探针）。
+
 ## v1.6.0 — 2026-12-03 — OpenCV 5 runs, the embedder contract is per-channel, and the default model changed while its threshold did not
 
 ### Changed

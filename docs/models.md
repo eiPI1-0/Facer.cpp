@@ -63,8 +63,22 @@ holds the **training code** (`yakhyo/edgeface`) has no license file, and the Edg
 card attaches CC BY-NC-SA 4.0 to the weights, which the release page for this file does not repeat.
 Those three have not been reconciled for this specific export by anyone; if you ship commercially,
 resolve it with the author first. What is also not documented anywhere for this file: the training
-set, so "unseen subject" is the paper's benchmark claim (LFW-AC 99.39%), not something this repo
-re-verified.
+set, so "unseen subject" stays the paper's claim (its headline number is LFW-AC 99.39%, a
+*verification* benchmark). What this repository does measure, on LFW, through its own production
+path, so the comparison is not folklore:
+
+| LFW run | EdgeFace-XS (default) | MobileFaceNet (the pre-v1.6 default) |
+|---|---|---|
+| official pair protocol, 6000 pairs / 10 folds - EER (1:1) | **2.63%** @ t 0.209 | 2.53% @ t 0.156 |
+| same run - AUC / best fold-mean accuracy | 0.9877 / **98.37%** @ t 0.30 | 0.9886 / 98.33% @ t 0.25 |
+| held-out 1:N, gallery of 600 people, at `recognize.thresh: 0.45` | **0.92%** false accepts, 3.3% false rejects | 1.83% / 3.2% |
+
+Same identities, same held-out probes, OpenCV 5.1.0; the commands are in
+[evaluation.md](evaluation.md). Two cautions when reading this table: the pair protocol answers
+*verification* (1:1) and is the row comparable with published accuracies, while the row that
+describes what this project ships is the 1:N one; and neither row says anything about the other
+dataset family - LFW is near-frontal webcam-quality portraiture, and a corpus of harder public-domain
+portraits ranks these two models differently in the mean.
 
 opencv_zoo's exports (`2023mar`, and `2026may` — the same weights re-exported with dynamic
 input dims, for OpenCV 5's ONNX Runtime engine) work as alternate detectors but are **not drop-in
@@ -176,7 +190,7 @@ Four knobs describe the crop the model wants, and all of them are model contract
 
 | export | input | `embedder.mean_*` (r,g,b) | `embedder.std_*` (r,g,b) |
 |---|---|---|---|
-| MobileFaceNet, ArcFace/InsightFace family (this repo's default) | 112×112 RGB | `127.5` ×3 | `127.5` ×3 |
+| MobileFaceNet and EdgeFace-XS (the default since v1.6.0), ArcFace/InsightFace family | 112×112 RGB | `127.5` ×3 | `127.5` ×3 |
 | `opencv_zoo` SFace `face_recognition_sface_2021dec.onnx` (128-d) | 112×112 RGB | `0` ×3 | `1` ×3 |
 | (p−127.5)/128-style exports | 112×112 RGB | `127.5` ×3 | `128` ×3 |
 | ImageNet-normalised exports — torchvision `Normalize([0.485,0.456,0.406],[0.229,0.224,0.225])` | as the export states | `123.675, 116.28, 103.53` | `58.395, 57.12, 57.375` |

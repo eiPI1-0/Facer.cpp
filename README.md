@@ -45,12 +45,14 @@ cosine similarity"* — a **1:1** number — and then ship a threshold picked fr
 author's face. The thing you actually deploy is **1:N**: score the query against everybody and
 take the maximum. The two differ by two orders of magnitude, and the failure is silent.
 
-Measured on LFW (deepfunneled), held-out photos, through the production code path in this repo:
+Measured on LFW with the shipped default embedder — 600 identities, 2 photos enrolled and 2
+held out each, so the 1:N gallery is 600 people and the 1:1 tail rests on 1.44M impostor pairs
+(`./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600`):
 
-| per-pair threshold | 1:1 false accepts | 1:N false accepts, 610 people |
+| per-pair threshold | 1:1 false accepts | 1:N false accepts, 600 people |
 |---|---|---|
-| `0.20` — the default this project used to ship | 1.3% | **99.7% of strangers matched somebody** |
-| **`0.45` — the default now** | 1.9e-5 | **1.3%** |
+| `0.20` — the default this project used to ship | 2.8% | **100% of strangers matched somebody** |
+| **`0.45` — the default now** | 1.0e-5 | **0.92%** |
 
 A false accept raises no error, returns no 503 and adds no latency spike. **It looks exactly like
 success.** So this repository treats the operating point as part of the product:
@@ -259,20 +261,22 @@ on 5.1.0 lands ~1e-3 away on the scores ([why](docs/models.md#which-opencv-versi
 | 8 workers | p50 100 ms, ≈193 req/s — past here the CPU is the wall |
 | identical requests, SHA-256 result cache on | 205 → **1347 req/s** |
 
-| recognition quality (LFW deepfunneled, held-out photos, production path, **MobileFaceNet** — see the note under the table) | measured |
+| recognition quality (LFW, production path, gallery of 600 people — 1:N is a held-out run, 1:1 is the official pair protocol) | measured |
 |---|---|
-| false accepts at `recognize.thresh: 0.45` | **1.3%** against 610 people, **3.0%** against 1680 |
-| the same at the old default `0.20` | **99.7%** against 610 people, 100% against 1680 |
+| false accepts at `recognize.thresh: 0.45` | **0.92%** against 600 people (1.83% with MobileFaceNet) |
+| the same at the old default `0.20` | **100%** against 600 people |
+| 1:1 EER / AUC, 6000 official pairs | EER **2.63%** @ t 0.209, AUC 0.9877 (MobileFaceNet: 2.53% @ t 0.156, AUC 0.9886) |
+| best 1:1 pair accuracy (fold mean) | 98.37% @ t 0.30 (MobileFaceNet 98.33% @ t 0.25) |
 
-Those two LFW rows were measured with the **previous** default embedder (MobileFaceNet, OpenCV 4.13).
-They are kept because they are the reason `recognize.thresh` is 0.45 rather than 0.20 — not because
-they describe the current default. The LFW host does not resolve from the machine these docs were last
-refreshed on, so the current default has **no LFW number here**; what *is* measured for it is the
-AUC / matched-FAR pairing against MobileFaceNet on a 24-identity, 1104-impostor-pair public-domain
-corpus ([evaluation.md → Comparing embedders](docs/evaluation.md#comparing-embedders-matched-far-not-a-fixed-threshold)):
-the two are a wash at 0.45 (measured FAR 0 for both, FRR identical) and one probe apart at a matched 1%
-FAR, while the current default's impostor tail is lower in the mean (0.0058 vs 0.0192) and costs 1.9×
-more per face (5.94 vs 3.10 ms). That is also why 0.45 was **not** re-tuned: no measurement on this
+LFW is a local copy in its original packaging (`lfw/<Identity>/`, 5749 identities) - the machine
+these numbers come from cannot reach `vis-www.cs.umass.edu`, so the corpus was supplied by hand
+and every LFW row above is hand-run: CI fetches no weights. Reproduce with
+`./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600 --workers 10` and
+`--pairs <path>/pairs.txt` for the pair protocol; both embedder columns come from the *same*
+identity sample and the same held-out probes. On LFW, as on the 24-identity public-domain corpus,
+the two embedders do not separate at 0.45 (0.92% vs 1.83% false accepts against 600 people, both
+EERs 2.5-2.6%, AUCs 0.9877 vs 0.9886) - the current default's advantage is a lower impostor mean
+at the far tail, and its cost is 1.9x per face. That is also why 0.45 was **not** re-tuned: no measurement on this
 machine separates the two exports at any threshold, and inventing a number for a tail you cannot
 certify is how a threshold becomes a superstition.
 | 1:1 EER | threshold ≈ 0.18, rate ≈ 4.1% |
