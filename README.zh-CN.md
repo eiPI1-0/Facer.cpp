@@ -19,13 +19,13 @@
 
 <img src="docs/assets/hero.gif" width="640" alt="实时演示窗口的片段：两张脸被绿色框出，带 5 点关键点和身份标签，缓慢漂移，其中一张部分越过画面边缘；中段有一段检测丢失、框由预测接管的时刻">
 
-<p><sub>上面每一帧都是本仓库自己这条流水线的真实输出 —— 检测 → 跟踪 → 对齐 → 提特征 → 匹配 → 绘制 ——
-包括画面上的 <i>Inference time</i> 读数。这段动图是把两张公有领域的 NASA 官方肖像
+<p><sub>上面每一帧都是本仓库这条流水线的真实输出：检测 → 跟踪 → 对齐 → 提特征 → 匹配 → 绘制，
+画面上的 <i>Inference time</i> 读数也是。动图的做法是把两张公有领域的 NASA 官方肖像
 <sup>(<a href="https://commons.wikimedia.org/wiki/File:Official_portrait_of_NASA_astronaut_Jessica_Meir_wearing_a_spacesuit_(jsc2025e078605_alt).jpg">1</a>,
 <a href="https://commons.wikimedia.org/wiki/File:NASA_Administrator_Bill_Nelson_Official_Portrait_(NHQ202105170001).jpg">2</a>)</sup>
-注册成 <code>alice</code> 和 <code>bob</code>，贴到中性背景上缓慢平移拍成的，所以能看见跟踪器在工作：
-第 31–35 帧是一次轻微的下沉，检测丢了一张脸，它的框由匀速预测接管，标签沿用最后一次**实测**帧的结果，
-那几帧**没有**计算特征；到末尾 <code>bob</code> 有一半越出右边缘。同一场景的一帧清晰截图：
+注册成 <code>alice</code> 和 <code>bob</code>，贴到中性背景上缓慢平移，所以跟踪器干的事看得见：
+第 31-35 帧画面轻微下沉，检测丢了一张脸，框改由匀速预测接着画，标签沿用最后一次**实测**帧的结果，
+那几帧**没有**算特征；到末尾 <code>bob</code> 有一半出了右边缘。同一场景的清晰截图在这里：
 <a href="docs/assets/demo.jpg"><code>demo.jpg</code></a>。</sub></p>
 
 </div>
@@ -34,36 +34,37 @@
 |---|---|---|---|---|
 | **9.9k** 行 C++17，56 个文件 | **7.3 MiB** 权重，112 MB RSS | 每张脸 **5.7 ms** | **135 req/s**（p50 74 ms，4 worker） | 610 人库里 **1.3%** |
 
-检测 → 对齐 → 提特征 → 跟踪 → 匹配，外加一个 HTTP 服务和一个 JSON-RPC/MCP 服务 ——
-全部写在这里，全部在这里实测，全部只用 CPU。
+检测、对齐、提特征、跟踪、匹配，另加一个 HTTP 服务、一个 JSON-RPC/MCP 服务。都在这份代码里，
+都在本机实测，都只跑 CPU。
 
 ---
 
-## 这个项目存在的理由：那一个数字
+## 这个项目为什么存在：就看那一个数字
 
-GitHub 上有一千个人脸识别 demo。几乎全都停在 *"这是余弦相似度"* —— 一个 **1:1** 的数 ——
-然后配上一个从某位作者自己的照片里挑出来的阈值。而你真正要部署的是 **1:N**：拿查询跟库里所有人
-算一遍，取最大值。两者差**两个数量级**，而且失效是无声的。
+GitHub 上有一千个人脸识别 demo，几乎都停在 *"这是余弦相似度"* 这一步：一个 **1:1** 的数，再配一个
+作者拿自己的照片挑出来的阈值。真要部署的时候用的是 **1:N**：查询跟库里每个人比一遍，取最大值。
+两者差**两个数量级**，而且出错是没有声音的。
 
-用出厂默认 embedder 在 LFW 上实测 —— 600 个身份，每人 2 张注册、2 张留出，于是 1:N 的库是 600 人，
-1:1 的尾部建立在 144 万对冒充样本上（`./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600`）：
+用随仓库发布的默认 embedder 在 LFW 上实测：600 个身份，每人 2 张注册、2 张留出，所以 1:N 的库是
+600 人，而 1:1 的尾部有 144 万对"不是同一人"的比对做底
+（`./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600`）：
 
-| 逐对阈值 | 1:1 误接受 | 1:N 误接受（600 人库） |
+| 单次比对阈值 | 1:1 误接受 | 1:N 误接受（600 人库） |
 |---|---|---|
-| `0.20` —— 这个项目曾经发布的默认值 | 2.8% | **100% 的陌生人都会匹配到某个人** |
+| `0.20` —— 这个项目以前发布的默认值 | 2.8% | **100% 的陌生人都会匹配到某个人** |
 | **`0.45` —— 现在的默认值** | 1.0e-5 | **0.92%** |
 
 一次误接受不抛错、不返回 503、不带来任何延迟尖峰。**它和成功长得一模一样。** 所以本仓库把工作点
 当作产品的一部分：
 
-- `./facer evaluate <dataset>` 在库**从未见过**的照片上同时测 1:1 与 1:N 的 FAR/FRR，低于自己测量
-  分辨率时打印 `unreachable`，而不是一个自信的数字。
-- `serve` 和 `mcp` 会估算当前阈值**对它刚加载的那个库**意味着什么，太松时在启动日志里告警，并在
-  `/readyz` 上回答同一组数 —— 尾部不可测时给 `null`（外加这个库能证明的下界），绝不给一个让人
+- `./facer evaluate <dataset>` 测的是库**没见过**的照片，1:1 和 1:N 的 FAR/FRR 一起出；低于自己的
+  测量分辨率就打印 `unreachable`，不给一个看着自信的数字。
+- `serve` 和 `mcp` 会估算当前阈值**对它刚加载的那个库**意味着什么，太松就在启动日志里告警，
+  `/readyz` 上也能问到同一组数。尾部测不到时给 `null`（外加这个库能证明的下界），绝不给一个让人
   安心的 `0.0`。
-- 仓库里其他一切也按这个标准要求自己：下面每一条声明都指明了那个让它保持为真的测试、启动检查或端点。
+- 仓库里其他部分也按同一条标准：下面每条声明都写明了一个让它不会失效的测试、启动检查或端点。
 
-准确率属于模型。本仓库添加的东西是：**这个数字是真的**。
+准确率是模型的事。这个仓库负责的是：**这个数字是真的**。
 
 ---
 
@@ -93,13 +94,13 @@ mkdir -p build/data/your_name     # 每人一个目录，照片数量不限
 cd build && ./facer identify --image data/your_name/*.jpg
 ```
 
-两个固定权重（检测器 + 默认的 EdgeFace-XS embedder）由脚本自动下载并校验和，URL 死写在
-`scripts/get_models.sh` 里。**你的照片集不下载** —— 本仓库不分发人脸，也不为它能跑的每个模型的
-许可证背书（默认 embedder 的许可证状况写在 [docs/models.md](docs/models.md) 里，这也正是脚本只抓
-它、不抓 MobileFaceNet 的原因）。embedder 的契约（112×112 输入、512 维输出、ArcFace 式对齐）以及
-换模型会悄悄改变什么：[docs/models.md](docs/models.md)。
-缺失、0 字节或 Git-LFS 指针文件都会在 ONNX 导入器启动之前被拦下，并给一句能直接粘的、关于工作
-目录的提示。
+两个固定权重（检测器 + 默认的 EdgeFace-XS embedder）由脚本下载并校验 sha256，下载 URL 写死在
+`scripts/get_models.sh` 里。**照片集不下载**：本仓库不分发人脸，也不替它能跑的每个模型的许可证作保
+（默认 embedder 的许可证情况写在 [docs/models.md](docs/models.md)，这也是脚本只抓它、不抓
+MobileFaceNet 的原因）。embedder 的契约（112×112 输入、512 维输出、ArcFace 式对齐），以及换模型会
+悄悄改掉什么：[docs/models.md](docs/models.md)。
+权重缺失、是 0 字节、或者是个 Git-LFS 指针文件，都会在进 ONNX 导入器之前被拦下，并附一句可以直接
+粘贴的工作目录提示。
 
 没有显示器？`identify`、`serve`、`mcp` 都是无头（headless）的。窗口（`demo`）是唯一的 GUI 路径。
 
@@ -136,11 +137,11 @@ $ ./facer identify --image data/alice/meir.jpg
            "top_k":[{"person_id":"alice","score":1.0}]}]}
 ```
 
-退出码 0 也覆盖 *"没脸"*（`"faces": []`）和 *"有脸但认不出"*（`"matched": null`）—— 那些是答案，
-不是失败。`bbox` 和关键点返回的是**原图像素坐标**，不是检测器的 160×120 空间。`verify` 是例外：
-它是一个认证判定，所以"不是"要非零退出。契约：[docs/interfaces.md](docs/interfaces.md)。
+退出码 0 也涵盖 *"没脸"*（`"faces": []`）和 *"有脸但认不出"*（`"matched": null`）：那是答案，不是
+失败。`bbox` 和关键点给的是**原图像素坐标**，不是检测器那个 160×120 的空间。`verify` 是例外：它是一次
+认证判定，所以"不是"要非零退出。契约见 [docs/interfaces.md](docs/interfaces.md)。
 
-### `serve` —— HTTP，以及会明说过载的过载
+### `serve` —— HTTP，过载时会说实话
 
 ```sh
 ./facer serve --port 8080 --workers 8
@@ -154,13 +155,13 @@ curl -X POST --data-binary @photo.jpg -H 'Content-Type: image/jpeg' localhost:80
 | `GET /v1/people` | 已注册的 id —— 永远不给特征或照片 |
 | `GET /healthz` · `GET /readyz` · `GET /metrics` | 探针和 Prometheus 文本；`/readyz` 带缓存状态和这个库的阈值估算 |
 
-**每 worker 一条流水线，这既是并发模型也是背压。** 超出容量时，一个端到端预算给出
-`503 + Retry-After`，而不是无界排队 —— 实测：140 req/s 的开环压到 98 req/s 的服务上，带丢弃时
-p50 稳定在约 161 ms，不带丢弃时从 232 涨到 2338 ms，而**吞吐不变**。健康探针豁免。
-并且：非回环 `--host` 配空的 token 表会**拒绝启动**，所以 `0.0.0.0` 不可能变成一扇没人守的门。
+**每 worker 一条流水线，这既是并发模型，也是背压。** 超出容量时，等待只有一个端到端预算，超了就返回
+`503 + Retry-After`，不会无界排队。实测：140 req/s 的开环压到 98 req/s 的服务上，带丢弃时 p50 稳定在
+约 161 ms，不带丢弃时从 232 涨到 2338 ms，**吞吐不变**。健康探针不参与丢弃。另外，非回环 `--host`
+配上空的 token 表会**直接拒绝启动**，所以 `0.0.0.0` 不会变成一扇没人守的门。
 端点、缓存、鉴权、审计、`/metrics`、`deploy/`：[docs/serving.md](docs/serving.md)。
 
-### `mcp` —— 四个 LLM 可以调用的只读工具
+### `mcp` —— LLM 能调的四个只读工具
 
 | 工具 | 返回 |
 |---|---|
@@ -169,10 +170,10 @@ p50 稳定在约 161 ms，不带丢弃时从 232 涨到 2338 ms，而**吞吐不
 | `list_people` | 已注册的人员 id |
 | `get_face_crop` | 对齐后的 112×112 PNG |
 
-在进程内，所以一次工具调用只花一次前向，而不是一次冷启动的模型加载。**注册故意不做成工具** ——
-写一份生物特征模板是不可撤回的，所以它不能被一个可能被提示注入的调用方触达
-（`tools/call enroll_person` → `-32602 unknown tool`）。模型真正读到的那段工具描述里，
-`"matched": null` 被定义为*未知*。[docs/mcp.md](docs/mcp.md)。
+工具在进程内跑，所以一次调用只付一次前向，不是一次冷启动的模型加载。**注册故意不做成工具**：
+往库里写一份生物特征模板是不可撤回的动作，不该让一个可能被提示注入的调用方碰到
+（`tools/call enroll_person` → `-32602 unknown tool`）。模型真正看到的工具描述里，
+`"matched": null` 就是*不知道*。[docs/mcp.md](docs/mcp.md)。
 
 ### `enroll` —— 纯本地，先校验再写入
 
@@ -181,8 +182,8 @@ p50 稳定在约 161 ms，不带丢弃时从 232 涨到 2338 ms，而**吞吐不
 ./facer enroll --name alice --yes a.jpg b.jpg       # 把可用的照片复制进 data/alice/
 ```
 
-只复制含可用人脸的照片，已存在的文件永不被覆盖，`--name` 被限制为单个安全的路径分量。
-`serve` 和 `mcp` 都不能注册。
+只复制里面含可用人脸的照片；已存在的文件不覆盖；`--name` 只准是一个安全的单段路径。
+`serve` 和 `mcp` 都注册不了。
 
 ---
 
@@ -197,10 +198,11 @@ p50 稳定在约 161 ms，不带丢弃时从 232 涨到 2338 ms，而**吞吐不
                      与 data/<person>/ 每人一条融合特征算余弦相似度
 ```
 
-先验框解码、NMS、对齐变换、跟踪器、匹配器、HTTP 服务、MCP 服务，以及 JSON/base64/sha256 工具，
-全部在本仓库里。每一层同时也是一个 CMake target —— 构建图就是架构，而不是架构的说明。
+先验框解码、NMS、对齐变换、跟踪器、匹配器、HTTP 服务、MCP 服务，加上 JSON/base64/sha256 工具，
+都在这个仓库里。每层同时是一个 CMake target：构建图**就是**架构，不是对架构的描述。
 
-这里有若干个决定是**付了学费的**：它们都以一次"显而易见的那种答案其实是错的"测量为代价。
+下面这几个决定都**交过学费**：每个决定背后都是一次测量，测出来的都是"看着最像正确答案的做法
+其实是错的"。
 
 - **要对齐，不要裁剪。** 最小二乘相似变换对到 ArcFace 模板，关键点配对由拟合残差最低选出。
   正确配对落在 3–5 px RMS，每一种错误配对落在 16–23 px。
@@ -208,19 +210,19 @@ p50 稳定在约 161 ms，不带丢弃时从 232 涨到 2338 ms，而**吞吐不
   同人余弦 0.805 → 0.845，分离裕度 0.824 → 0.874（这是 3 身份语料 —— 裕度的绝对值与语料强相关，
   所以只能在同一 run 里成对读，不要跨语料比较）；双人合成图匹配 0.959/0.843 而不是 0.586/0.696。
   插值不是原因（只换 `INTER_AREA`：0.800）；纵横比才是。
-- **两个关联门限，不是一个。** 单靠 IoU 门限无法在画面边缘把一张脸保持在一起：整脸框与仅可见部分
-  框的相邻帧 IoU 实测只有 **0.37**。用 0.45 的单一 IoU 门限时，一张脸会变成两条永久的轨迹。
-  中心位移门限是承重的，第三道 `dedup()` 让"每张脸至多一条轨迹"成为硬性质。
-- **检测便宜，提特征不便宜。** 每张脸 0.93 ms 对 5.9 ms（MobileFaceNet 是 3.1 ms）。所以检测每帧都跑
-  （`detect_every: 1`），把它"优化"掉几乎什么都省不下，框误差却从约 6 px 涨到约 18 px。
-- **预测出来的框照画，但永不参与识别。** `TrackView::measured` 是一个契约：外推出来的脸的关键点是
-  "最后一次实测 + v·age" —— 画着好看，用来提特征就是垃圾，而这份垃圾特征**看上去**完全正常。
-- **`PriorBox::decode` 里的两道闸门是承重的。** 固定的 YuNet 导出在它 1076 个先验里有 6 个算得不可靠，
-  所以分数闸门写成 `!(score >= ignore)` —— NaN 会**不通过**它 —— 再加一道几何闸门丢掉退化框，
-  因为 `iou_score` 被裁剪过，垃圾置信度能伪造出一个 0.99。
+- **关联要用两道门限。** 到了画面边缘，单靠 IoU 留不住一张脸：整脸框和只剩可见部分的框，相邻帧
+  IoU 实测只有 **0.37**。只用 0.45 的 IoU 门限，一张脸会裂成两条一路并行的轨迹。中心位移那道门限
+  拆不掉；第三道 `dedup()` 把"每张脸至多一条轨迹"变成硬保证。
+- **检测便宜，提特征不便宜。** 每张脸 0.93 ms 对 5.9 ms（MobileFaceNet 3.1 ms）。所以检测每帧都跑
+  （`detect_every: 1`）；把它"优化"掉省不下什么，框误差却从约 6 px 涨到约 18 px。
+- **预测出来的框照画，但从不参与识别。** `TrackView::measured` 是一份契约：外推出的那张脸，关键点是
+  "最后一次实测 + v·age" —— 画出来好看，拿来提特征就是垃圾，而且这份垃圾特征**看上去**完全正常。
+- **`PriorBox::decode` 里那两道闸门拆不得。** 固定版本的 YuNet 导出，1076 个先验框里有 6 个算得
+  不可靠，所以分数闸门写成 `!(score >= ignore)`，NaN 会被它挡下；再加一道几何闸门扔掉退化框，因为
+  `iou_score` 被裁剪过，垃圾置信度能拼出一个 0.99。
 
-最费调试时间的那些坑（`cv::Size{width,height}` 的顺序、检测器空间坐标、子矩阵上的 `copyMakeBorder`、
-余弦那份契约）：[docs/architecture.md](docs/architecture.md)。
+最耗调试时间的几个坑（`cv::Size{width,height}` 的顺序、检测器空间的坐标、子矩阵上的
+`copyMakeBorder`、余弦那份契约）：[docs/architecture.md](docs/architecture.md)。
 
 ---
 
@@ -248,14 +250,14 @@ OpenCV 版本是测量的一部分：同一份源码在 5.1.0 上分数会差约
 | 1:1 EER / AUC，官方 6000 对 | EER **2.63%** @ t 0.209，AUC 0.9877（MobileFaceNet：2.53% @ t 0.156，AUC 0.9886） |
 | 最佳 1:1 对准确率（fold 平均） | 98.37% @ t 0.30（MobileFaceNet 98.33% @ t 0.25） |
 
-LFW 是本机的一份原始打包副本（`lfw/<Identity>/`，5749 个身份）—— 这些数字所在的机器访问不到
-`vis-www.cs.umass.edu`，所以语料是手工提供的，上面每一行 LFW 都是手工跑的：CI 不抓任何权重。
+LFW 在这台机器上是一份原始打包副本（`lfw/<Identity>/`，5749 个身份）。跑这些数字的机器访问不到
+`vis-www.cs.umass.edu`，所以语料是手工放进去的，上面每一行 LFW 也都是手工跑的：CI 不抓任何权重。
 复现：`./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600 --workers 10`，
-pair 协议加 `--pairs <path>/pairs.txt`；两个 embedder 的列来自**同一个**身份采样和同一批留出探针。
-在 LFW 上，和在那个 24 身份的公有领域语料上一样，两个 embedder 在 0.45 下分不开（600 人库里
-0.92% vs 1.83% 误接受，EER 都是 2.5-2.6%，AUC 0.9877 vs 0.9886）—— 现默认模型的优势只是远尾的
-冒充均值更低，代价是每张脸 1.9 倍。这也正是 0.45 **没有**重新调过的原因：这台机器上没有任何测量
-能在任何阈值上把两个导出分开，而为一个你无法证明的尾部编一个数，正是一个阈值变成迷信的方式。
+pair 协议再加 `--pairs <path>/pairs.txt`。两个 embedder 的那几列来自同一批身份采样、同一批留出探针。
+结论和之前那个 24 身份的公有领域语料一样：两个 embedder 在 0.45 下分不开（600 人库里 0.92% vs 1.83%
+误接受，EER 都在 2.5-2.6%，AUC 0.9877 vs 0.9886）。现在这个默认模型赢的地方只有远尾：
+"不是同一人"的相似度均值低得多，代价是每张脸贵 1.9 倍。0.45 没有重新调，是因为这台机器上没有任何
+测量能在任何阈值上把两个模型分开。没有依据就去挪阈值，那个数就成了信仰。
 
 | 构建与检查 | 实测 |
 |---|---|
@@ -274,21 +276,21 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
 ./facer evaluate /path/to/dataset --gallery-photos 2 --probe-photos 2 --workers 8
 ```
 
-1:1 与 1:N 之间的算术、两次 LFW run，以及为什么一个 1:1 的数（EER，或任何数据增强 harness）
-永远不能用来挑一个 1:N 外壳会用的阈值：[docs/evaluation.md](docs/evaluation.md)。
+1:1 和 1:N 之间的算术、两次 LFW run，以及为什么 1:1 的数字（EER，或者任何数据增强 harness）都
+不能用来挑 1:N 外壳要用的那个阈值：[docs/evaluation.md](docs/evaluation.md)。
 
 ---
 
-## 工程细节，附带凭证
+## 工程细节，每条都带出处
 
-一个识别器有意思的地方不是happy path，而是它**拒绝悄悄做什么**。每一行是一条性质，以及那个让它
-保持为真的东西。
+一个识别器有意思的地方不是顺跑时好不好看，而是它**拒绝偷偷做什么**。表里每一行是一条性质，
+后面跟着让它一直成立的那个机制。
 
 | 性质 | 由什么保证 |
 |---|---|
-| 一个 `matched` 答案是**你的**库的陈述，不是一个裸余弦：阈值对*刚加载的那个库*的效果在启动时算出、写进日志告警，并在 `/readyz` 上回答 | `check_recognize_threshold` + **一个**共享编码器（`recognize_audit_fields`，`src/app/api.cpp`）同时供给启动审计行和 `/readyz`；尾部不可测时给 `null` 并附上可证明的下界 |
+| 一条 `matched` 答案说的是**你的**库，不是一个裸余弦：阈值对*刚加载的那个库*的效果在启动时算出来、写进日志告警，`/readyz` 上也答 | `check_recognize_threshold` + **一个**共享编码器（`recognize_audit_fields`，`src/app/api.cpp`）同时供给启动审计行和 `/readyz`；尾部不可测时给 `null` 并附上可证明的下界 |
 | 准确率声明来自库从未见过的照片 | `./facer evaluate <dataset>`；报告里的数字本身在 `tests/evaluation.cpp` 里被断言 |
-| `nan` 分数或幻影框到不了客户端，即使固定版本的检测器在它 1076 个先验里有 6 个算得不可靠 | `PriorBox::decode` 里两道承重的闸门；在 `tests/decode_gates.cpp` 里做过变异测试 |
+| `nan` 分数和幻影框到不了客户端，哪怕固定版本的检测器 1076 个先验框里有 6 个算得不稳 | `PriorBox::decode` 里两道承重的闸门；在 `tests/decode_gates.cpp` 里做过变异测试 |
 | 过载在**一个**端到端预算内返回 `503 + Retry-After`，永不无界排队；探针永不被丢弃 | 两个等待点共用一份准入预算（`src/serve/admission.hpp`、`timed_queue.hpp`）；计数在 `tests/admission.cpp` 里被断言 |
 | 检测器这一帧没看见的脸不能获得标签 | `TrackView::measured` 契约；标签按轨迹 id 缓存，每个实测帧都覆盖 —— **包括**覆盖成"没匹配" |
 | 可能被提示注入的调用方无法注册生物特征模板 | MCP 暴露四个只读工具；`tools/call enroll_person` → `-32602` |
@@ -315,7 +317,7 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
 | `log.sink` / `log.level` | `stderr` / `warn` | 审计行忽略级别；只有 `sink: off` 能让它们安静 |
 | `paths.root` / `data_dir` / `gallery_index` | cwd / `./data/` / `./gallery.idx` | 资源解析和持久化特征索引 |
 
-坏输入是响亮的：越界或类型错误的值会中止运行，并指名 `file:line` 和允许范围。
+坏输入会当场响：值越界或者类型不对，运行直接停，并指出 `file:line` 和允许范围。
 [docs/configuration.md](docs/configuration.md)。
 
 ---
@@ -324,29 +326,32 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
 
 - **二进制里没有 TLS，也没有反向代理。** `serve` 默认只绑 `127.0.0.1`；在它前面终止 TLS。
   `deploy/nginx` 给了示例。
-- **GPU 后端是被拒绝，不是被假装。** `dnn.backend` 接受
-  `cpu | cuda | openvino | npu | opencl | opencl_fp16 | vulkan` —— 一个 token 就是一对
-  `(backend, target)`，所以 `openvino` 与 `npu` 是同一个引擎换设备 —— 而"这个 OpenCV 构建有没有它"是去问
-  `cv::dnn::getAvailableTargets()`，不是抄一张硬编码的表：本项目所用的 OpenCV 没有 Vulkan / CUDA /
-  OpenVINO 插件，所以 `cuda`、`openvino`、`npu`、`vulkan` 会直接停止运行，并说出重建需要的 CMake 开关
-  （`-DWITH_VULKAN=ON` 等），而不是背着你跑在 CPU 上。**不**承诺的是"被接受的 token 就更快"：OpenCV 5.x 的图引擎会忽略
-  backend 与 target（实测：`opencl` 与 `cpu` 的特征逐位相同、每脸代价也相同），pipeline 会在 stderr
-  上说明。CPU 是测过的默认；`backend_tokens` 这个 ctest target 钉住了词表、映射和拒绝路径。
+- **GPU 后端不支持就拒绝，不装。** `dnn.backend` 接受
+  `cpu | cuda | openvino | npu | opencl | opencl_fp16 | vulkan`，一个 token 就是一对
+  `(backend, target)`，所以 `openvino` 和 `npu` 是同一个引擎换个设备。"这个 OpenCV 构建里有没有它"
+  当场问 `cv::dnn::getAvailableTargets()`，不抄硬编码表。本项目的 OpenCV 没编 CUDA / OpenVINO 插件，
+  所以 `cuda`、`openvino`、`npu` 直接不跑，并说出要开哪个 CMake 开关（`-DWITH_CUDA=ON` 等），
+  不会背着你退回 CPU。Vulkan 编进来了（5.1.0 用 `-DWITH_VULKAN=ON` 重编过），所以 `vulkan` 会被
+  **接受**，然后 OpenCV 5.x 的图引擎把这个 target 忽略掉：实测特征逐位相同，每脸代价和 `cpu` 一个数
+  （`cos = 1.0000000`，5.99 vs 6.07 ms）。这种情况下 pipeline 会在 stderr 上讲明白，不让你把一次 CPU
+  运行当成 GPU 成绩。还有一层：5.1 的 `libopencv_dnn` 里根本没有 VKCOM 的 layer 代码（4.13 的构建里有），
+  所以 5.x 上那个 `[VULKAN]` 说的是核心有 Vulkan HAL，dnn 并没有对应的执行路径。测过、能信的默认还是
+  CPU。`backend_tokens` 这个 ctest target 钉死了词表、映射、"支持与否 == 库怎么回答"和拒绝那条路。
 - **模板不加密存储。** `gallery.idx` 是明文 512 维向量加姓名，权限 `0600`；缓解手段是文件模式和
   那个能关掉缓存的开关 —— 不是一个安全承诺。
-- **没有网络传输上的注册**，MCP 里也没有注册工具。
-- **检测固定在 160×120**，所以很小或很远的脸会漏；没有金字塔或切片（per-request 的
-  `detector_input` 才是买召回的手段）。
+- **注册没有走网络的入口**，MCP 里也没有注册工具。
+- **检测固定在 160×120**，很小或很远的脸会漏；没有金字塔，也没有切片。要换召回，就在每次请求里单独
+  指定 `detector_input`。
 - **识别是 O(N) 全扫**，而在大 N 下真正的天花板是准确率而不是算力：610 人时要 FAR = 1e-3 得把阈值
   抬到约 0.71，而那已经会拒掉 29% 的真脸。几千人的库需要一个更强的 embedder，而不是更快的索引。
-- **不超出这里实测的范围做准确率声明。** 截图和文档示例背后的示例库只有两个身份、各一张照片
-  （公有领域的 NASA 肖像，注册成 `alice` 和 `bob`）—— 那是回归信号，不是基准。仓库里没有任何带标注的
-  人脸数据集；每一个准确率数字都来自 LFW，通过 `./facer evaluate` 手工跑出。
-- **CI 只覆盖不需要权重的那一半，且在 OpenCV 4.x 上。** `.github/workflows/ci.yml` 在 ubuntu-24.04 上
-  对发行版的 OpenCV 4.x 构建，跑那七个 `ctest` target 外加配置 dump 和 CLI 两个守卫 —— 没有权重、
-  没有照片、没有网络，所以它不证明任何关于准确率或延迟的事。那些数字保持手工跑的形式，命令留在仓库里，
-  让审核者去重复它而不是相信它。5.x 那条路径也用同样的方式验证 —— 手工对 5.1.0 构建并运行 —— 因为
-  在 CI 里覆盖它意味着每个 job 都要把 OpenCV 自己编一遍。没有 linter 或格式化配置。
+- **准确率声明不出实测范围。** README 截图和文档示例用的库只有两个身份、各一张照片（公有领域的
+  NASA 肖像，注册成 `alice` 和 `bob`），那是回归信号，不是基准。仓库里不带任何带标注的人脸数据集，
+  每个准确率数字都是 `./facer evaluate` 手工跑出来的 LFW 结果。
+- **CI 只覆盖不需要权重的那一半，而且只在 OpenCV 4.x 上。** `.github/workflows/ci.yml` 在
+  ubuntu-24.04 上用发行版的 OpenCV 4.x 构建，跑那七个 `ctest` target，外加配置 dump 和 CLI 两个守卫：
+  不抓权重、不放照片、不联网，所以它不证明任何关于准确率或延迟的事。那些数字保持手跑，命令都写在仓库里，
+  读的人可以自己复现，不用选择相信。5.x 也是同样办法验的：手工对 5.1.0 构建、运行。要在 CI 里覆盖它，
+  等于每个 job 先把 OpenCV 编一遍。没有 linter，也没有格式化配置。
 
 完整清单，以及每条背后的测量：[docs/limitations.md](docs/limitations.md)。
 
@@ -354,8 +359,8 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
 
 ## 文档
 
-本文件的前半部分是主张和证据。每一篇深入文档都在 `docs/` 里，且遵守同一个标准：每一条声明都指名了
-它背后的测量。
+这个文件的前半部分是主张和证据。深入的内容都在 `docs/` 里，守同一条规矩：每条声明都写明它背后
+的那个测量。
 
 | | |
 |---|---|
@@ -378,8 +383,8 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
 | `deploy/systemd/facer@.service` | `systemctl start facer@{1..4}` —— 四个进程、一个端口，`--reuseport` 让内核分发连接 |
 | `deploy/nginx/facer.conf` | TLS 终止；`/metrics` 限制在私有网段 |
 
-**横向扩展，而不是纵向**：一个进程已经用满所有核（每 worker 一条流水线），所以真正重要的维度是进程数
-—— 一个 flag 的改动，没有协调者，没有共享内存。已验证：两个进程一个端口，`ss -lnt` 里两行 `LISTEN`，
+**横向加，不是纵向加**：一个进程已经把所有核用满（每 worker 一条流水线），能加的维度是进程数。
+改一个 flag 就行，没有协调者，也不共享内存。验证过：两个进程同一个端口，`ss -lnt` 里两行 `LISTEN`，
 60 个请求在访问日志里分成 21 / 39。
 
 ---
@@ -390,10 +395,10 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
 src/common → src/core → src/app → src/serve → src/cli        (src/main.cpp 在最上面)
 ```
 
-`src/` 是唯一的源码根：一条 include 就写明它伸进哪一层（`#include "core/engine.hpp"`），并且只允许
-指向下方。每一层是一个 CMake target，所以构建图**就是**架构；`scripts/check_layers.py`
-（ctest target `layers`）会在向上包含、非限定项目包含，或某个 `src/**/*.cpp` 不在 `CMakeLists.txt` 里时
-让构建失败。第 0–3 层共用一个 `facer` 命名空间；只有 `src/cli/` 和入口点在外面。
+`src/` 是唯一的源码根：一条 include 就写明它够到哪一层（`#include "core/engine.hpp"`），而且只准
+往下够。每层是一个 CMake target，构建图**就是**架构。`scripts/check_layers.py`（ctest target
+`layers`）在出现向上包含、非限定项目包含、或者某个 `src/**/*.cpp` 没进 `CMakeLists.txt` 时让构建失败。
+第 0-3 层共用一个 `facer` 命名空间，只有 `src/cli/` 和入口点在外面。
 
 ```sh
 cd build && ctest --output-on-failure     # 7 个 target，0.9 s，不需要权重

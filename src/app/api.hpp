@@ -94,10 +94,12 @@ DNNConfig dnn_config_from_name(const std::string& name);
 
 // 非 CPU 的 target 会被引擎真的采纳吗？OpenCV 5 的图引擎目前把 backend/target 全忽略
 // （`setPreferableBackend` / `setPreferableTarget: Targets are not supported by the new graph
-// engine for now`）。实测 5.1.0（依次 CPU / OPENCL / OPENCL_FP16）：特征**逐位相同**
-// （cos = 1.0000000，同一个框、同一个 conf），代价在噪声里：`OPENCV_NUM_THREADS=8` 下
-// 检测 0.77 / 0.80 / 0.86 ms、提特征 6.15 / 6.36 / 6.30 ms；默认线程下重测 6.21 / 6.29 /
-// 5.95 ms。即 5.x 上这些 token 是**诚实的空操作**；只有 4.x 的经典引擎会把它们用在 GPU 上。
+// engine for now`）。实测 5.1.0（依次 CPU / OPENCL / OPENCL_FP16 / VKCOM+VULKAN）：特征
+// **逐位相同**（cos = 1.0000000，同一个框、同一个 conf），代价在噪声里：默认线程下检测
+// 0.75 / 0.75 / 0.74 / 0.76 ms、提特征 6.07 / 6.02 / 5.94 / 5.99 ms（2026-12-03 重编 OpenCV
+// 后重测）。同一 OpenCV 重编会让毫秒数动几个百分点，逐位相同不动 —— 那条余数就是"这个 target
+// 到底用没用"的判据。即 5.x 上这些 token 是**诚实的空操作**；只有 4.x 的经典引擎会把它们用在
+// GPU 上（5.1 的 libopencv_dnn 里没有 VKCOM 的 layer 代码，4.13 里有 `Layer::initVkCom`）。
 // 5.x 引擎一旦支持 target，这个函数改成真有探测（同一结论的数字与重测配方在
 // docs/interfaces.md 的 demo 一节，改的时候三处一起改）。
 bool dnn_target_honoured();

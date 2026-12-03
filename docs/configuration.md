@@ -46,12 +46,14 @@ How bad input is handled, deliberately:
 
 **Backends.** `dnn.backend` takes `cpu | cuda | openvino | npu | opencl | opencl_fp16 | vulkan` —
 each token is one `(backend, target)` pair, so `openvino` and `npu` are the same engine on different
-devices — and which of those this OpenCV can run is checked against
-`cv::dnn::getAvailableTargets()` at startup: a token the build does not offer stops the run with the
-reason (and the CMake flag that would provide it) instead of running on CPU behind your back. Note the OpenCV 5.x caveat — its graph engine ignores
-backend/target, so even an offered non-CPU token executes on CPU there (measured: bit-identical
-features, identical latency); the pipeline warns once rather than letting you benchmark that.
-Detail and the measurements: [Interfaces → demo](interfaces.md#demo--the-interactive-window).
+devices — and which of those this OpenCV offers is checked against `cv::dnn::getAvailableTargets()` at
+startup: a token the build does not offer stops the run with the reason (and the CMake flag that would
+provide it) instead of running on CPU behind your back. "Offered" and "used" are two different
+questions, and this machine shows both: CUDA / OpenVINO are not compiled in, so `cuda`, `openvino` and
+`npu` are refused; Vulkan *is* compiled in (rebuilt 2026-12-03 with `-DWITH_VULKAN=ON`), so `vulkan` is
+accepted — and OpenCV 5.x's graph engine then ignores the target and runs on CPU, which the pipeline
+says out loud (measured: bit-identical features, same per-face cost). Detail and the measurements:
+[Interfaces → demo](interfaces.md#demo--the-interactive-window).
 
 **Paths.** Relative `paths.*` values are resolved against `paths.root`, which defaults to
 the **working directory** — so a config file that only changes thresholds never moves your

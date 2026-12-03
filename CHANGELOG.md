@@ -47,7 +47,7 @@ than a strict versioning scheme.
      —— 5.x 的 `Target` 枚举里没有 `OPENCL_BASE` —— 而 `INFERENCE_ENGINE` / `VKCOM` / `CUDA` / `WEBNN`
      / `TIMVX` / `CANN` 全是空。因此 `vulkan` 在这里直接拒绝并说出需要什么（`-DWITH_VULKAN=ON`，或换
      一台有可用 Vulkan 设备的机器；5.1.0 的 `DNN_BACKEND_VKCOM` 自己带 `@deprecated` 标记），而以后编
-     一个带 Vulkan 的 OpenCV 时**同一个 token 自动生效，代码不动**。`dnn.backend` 不是
+     一个带 Vulkan 的 OpenCV 时**同一个 token 自动生效，代码不动** —— 当天就兑现了，见下面第 3 条末尾。`dnn.backend` 不是
      `Gallery::source_stamp` 的一部分，所以换后端不会白白重建 `gallery.idx`。
   3. **被引擎忽略的 target 要说出来。** OpenCV 5.x 的图引擎忽略 backend/target：`setPreferableBackend`
      返回 `StsNotImplemented` 并打一行 `CV_LOG_WARNING`（头文件里那句 "Targets are not supported by the
@@ -57,6 +57,18 @@ than a strict versioning scheme.
      （与 CPU 参考的余弦 `1.0000000`、同一个框 `73.1,19.2-95.2,39.6`、同一个 detector conf
      `0.99816`）。现在这种情况会打一行 `warning:` 说明版本与原因，而不是无声地让你把一次 CPU 运行当
      GPU 成绩。
+
+     **同一天机位变了，于是上面那条分支真的跑了一遍**：本机 OpenCV 5.1.0 用 `-DWITH_VULKAN=ON` 重编
+     （build info `Vulkan: YES`，后面有 Radeon ICD 与 `/dev/dri/renderD128`）。`getAvailableTargets(VKCOM)`
+     现在回答 `[VULKAN]`，所以 `vulkan` 不再被拒绝，走的是**接受 + 警告**那条。重编后用同一配方重测：
+     `dnn.backend=vulkan` 打出警告之后返回同一个框、同一个 detector conf，特征与 CPU **逐位相同**
+     （与 CPU 参考余弦 `1.0000000`；`compare alice↔bob` 两边都是 −0.189673），代价同一个数（提特征中位
+     5.99 vs CPU 6.07 ms）。`getAvailableTargets(OPENCV)` 的**顺序**也变了（`[OPENCL, OPENCL_FP16, CPU]`）——
+     这正是本仓库哪都不抄那张表的理由。上面那组 6.21 / 6.29 / 5.95 是重编前那次库的测量，保留作历史。
+     已发布锚点在重编后仍在（自匹配 1.000000、runner-up 0.2609、det 0.99990），而 gallery 的 stamp 只带
+     `CV_VERSION`、看不见引擎内部，所以**锚点检查就是"同版本号重编却改了数值"时唯一会响的东西**。仍然成立：
+     5.1 的 `libopencv_dnn` 里没有 VKCOM 的 layer 代码，发行版的 4.13 构建里有（`cv::dnn::Layer::initVkCom`），
+     所以真要把这些模型跑在 GPU 上，需要的是带 `-DWITH_VULKAN=ON` 的 OpenCV **4.x** 构建。
   4. **NPU 是一个设备，不是一个新概念。** `npu` = (`INFERENCE_ENGINE`, `DNN_TARGET_NPU`)：与 `openvino`
      同一个 backend、只差设备（OpenVINO 2024+ 的 Intel NPU 插件）。`DNN_TARGET_NPU` 自 OpenCV **4.6**
      起就在头文件里（4.6.0 / 4.10.0 / 4.11.0 / 4.13.0 都查过），所以 CI 的发行版 4.x 也编译得过；能不能
@@ -83,7 +95,7 @@ than a strict versioning scheme.
 
   顺带两条同类的"两处手抄迟早不一致"：`--help` 里的后端名单现在**由词表生成**（以前是手写的一行，
   加一个 token 它就少一个 —— 实测过六项 vs 七项），而拒绝消息里那句"那就换一个"只列这个构建
-  **真能用**的（`dnn_supported_name_list()`）：把刚被拒的 `cuda`/`vulkan` 再推荐一遍是自相矛盾。
+  **真能用**的（`dnn_supported_name_list()`）：把刚被拒的 token 再推荐一遍是自相矛盾。
   `tests/backend_tokens.cpp` 钉住后者 —— 推荐列表必须与支持判断**逐词**一致（不是子串：`opencl`
   是 `opencl_fp16` 的前缀）。变异验证：把推荐列表改成抄全表 → 4 条失败。`src/app/config.hpp` 里
   指向词表的注释也修了（写成 config.cpp 的六项，实际在 api.cpp 的七项）。

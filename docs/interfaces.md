@@ -103,7 +103,7 @@ frame until you press `Esc`, instead of exiting immediately.
 ./facer demo 0 openvino            # OpenVINO backend, CPU target
 ./facer demo 0 npu                 # same backend, Intel NPU (OpenVINO 2024+ plugin + a device)
 ./facer demo 0 opencl              # OpenCL target of the OPENCV backend (the 4.x engine)
-./facer demo 0 vulkan              # VKCOM backend (needs an OpenCV built -DWITH_VULKAN=ON)
+./facer demo 0 vulkan              # VKCOM backend (this machine's OpenCV gained it on 2026-12-03; 5.x still ignores the target)
 ./facer demo 0 nobatch             # force per-face forward passes
 ./facer photo.jpg                  # single image
 ./facer clip.mp4                   # video file
@@ -125,16 +125,26 @@ Three things that token list must not let you forget:
 - **OpenCV 5.x's graph engine ignores backends and targets.** `setPreferableBackend` /
   `setPreferableTarget` answer `StsNotImplemented` and OpenCV logs one `CV_LOG_WARNING`
   (`"Targets are not supported by the new graph engine for now"`), then carries on. Measured on this
-  machine's 5.1.0 — isolated `FeatureExtractor::extract`, one face, median of 20: **CPU 6.21 ms /
-  OPENCL 6.29 ms / OPENCL_FP16 5.95 ms**, and the three features are **bit-identical** (cosine to the
-  CPU reference `1.0000000`, same box, same detector conf `0.99816`). So a token this build *does*
-  offer still runs on CPU there, and the pipeline prints a `warning:` line saying so instead of
-  letting you benchmark a CPU run. (That is also why the token→engine mapping is written but never
-  claimed to be faster here: this machine has exactly one OpenCV, 5.1.0.)
-- **`getAvailableTargets()` is the only honest source.** This build answers `[ CPU, OPENCL,
-  OPENCL_FP16 ]` for the `OPENCV` backend — there is no `OPENCL_BASE` in 5.x's `Target` enum — and
-  **empty** for `INFERENCE_ENGINE`, `VKCOM`, `CUDA`, `WEBNN`, `TIMVX` and `CANN`. Do not transcribe
-  that list into prose or code: ask the library at startup (`dnn_backend_supported`).
+  machine's 5.1.0 (rebuilt 2026-12-03, `Vulkan: YES` in its build info) — isolated
+  `FeatureExtractor::extract`, one face, median of 20, default OpenCV threads: **CPU 6.07 ms /
+  OPENCL 6.02 ms / OPENCL_FP16 5.94 ms / VKCOM+VULKAN 5.99 ms** (detect 0.75 / 0.75 / 0.74 / 0.76 ms),
+  and every one of those features is **bit-identical** to the CPU one (cosine `1.0000000`, same box,
+  same detector conf `0.99816`). So a token this build *does* offer still runs on CPU there, and the
+  pipeline prints a `warning:` line saying so instead of letting you benchmark a CPU run. A rebuild
+  of the same OpenCV moves those milliseconds by a few percent; the bit-identity is the part that
+  does not move, and it is the test worth running: **features identical to CPU = that target was
+  never used.**
+- **`getAvailableTargets()` is the only honest source — but it answers about the *build*, not about
+  what the engine will use.** This machine's OpenCV 5.1.0 answers `OPENCV → [OPENCL, OPENCL_FP16, CPU]`
+  (no `OPENCL_BASE`: 5.x's `Target` enum has none), `VKCOM → [VULKAN]` since the 2026-12-03 rebuild with
+  `-DWITH_VULKAN=ON`, and **empty** for `INFERENCE_ENGINE`, `CUDA`, `WEBNN`, `TIMVX`, `CANN`. The order
+  changes between builds, so never transcribe the list — ask the library (`dnn_backend_supported`).
+  The gap between "the build has it" and "the engine uses it" is what the warning exists for: with
+  Vulkan compiled in, `dnn.backend=vulkan` is *accepted*, and then OpenCV's own engine answers
+  `StsNotImplemented` + one warning and runs on CPU. Sharper evidence: 5.1's `libopencv_dnn` exports no
+  VKCOM layer code at all, while the distro's 4.13 build does (`cv::dnn::Layer::initVkCom`) — so on 5.x
+  that `VULKAN` entry is the core Vulkan HAL being compiled in, not a dnn execution path. An OpenCV
+  **4.x** build with `-DWITH_VULKAN=ON` is the one that puts these tokens on the GPU.
 - **A token is a `(backend, target)` pair, and some pairs are deliberately not tokens.** OpenCL is not
   a backend (it is the `OPENCV` backend's own OpenCL implementation, the 4.x engine); Vulkan is its own
   `DNN_BACKEND_VKCOM`; `openvino` and `npu` share the `INFERENCE_ENGINE` backend and differ only in the

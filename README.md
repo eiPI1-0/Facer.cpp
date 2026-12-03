@@ -351,17 +351,19 @@ range. [docs/configuration.md](docs/configuration.md).
 
 - **No TLS and no reverse proxy inside the binary.** `serve` binds `127.0.0.1` by default; terminate
   TLS in front of it. `deploy/nginx` shows how.
-- **GPU backends are refused, not faked.** `dnn.backend` takes
+- **GPU backends are refused, not faked — and accepted ones are announced.** `dnn.backend` takes
   `cpu | cuda | openvino | npu | opencl | opencl_fp16 | vulkan` — a token is one `(backend, target)`
   pair, so `openvino` and `npu` are the same engine on different devices — and "does this OpenCV build
-  have it" is answered by `cv::dnn::getAvailableTargets()` rather than a hand-copied table: this
-  project's OpenCV has no Vulkan / CUDA / OpenVINO plugin, so `cuda`, `openvino`, `npu` and `vulkan`
-  stop the run naming the CMake flag a rebuild would need (`-DWITH_VULKAN=ON`, …) instead of quietly
-  running on CPU. What is **not** promised is
-  that an accepted token is faster: OpenCV 5.x's graph engine ignores backends and targets (measured:
-  `opencl` returned bit-identical features and the same per-face cost as `cpu`), and the pipeline says
-  so on stderr. CPU is the tested default; the `backend_tokens` ctest target pins the table, the
-  mapping and the refusal path.
+  offer it" is answered by `cv::dnn::getAvailableTargets()` rather than a hand-copied table: this
+  project's OpenCV has no CUDA / OpenVINO plugin, so `cuda`, `openvino` and `npu` stop the run naming
+  the CMake flag a rebuild would need (`-DWITH_CUDA=ON`, …) instead of quietly running on CPU. Vulkan
+  *is* compiled in (5.1.0 rebuilt with `-DWITH_VULKAN=ON`), so `vulkan` is **accepted** — and then
+  OpenCV 5.x's graph engine ignores the target: measured bit-identical features and the same per-face
+  cost as `cpu` (`cos = 1.0000000`, 5.99 vs 6.07 ms), which the pipeline prints on stderr instead of
+  letting you benchmark a CPU run. 5.1's `libopencv_dnn` exports no VKCOM layer code (a 4.13 build
+  does), so on 5.x that entry is the core Vulkan HAL, not a dnn execution path. CPU is the tested
+  default; the `backend_tokens` ctest target pins the table, the mappings, "support == what the library
+  answers", and the refusal path.
 - **No encryption at rest for templates.** `gallery.idx` is plaintext 512-d vectors plus names,
   created `0600`; the mitigation is the file mode and the flag that disables the cache — not a
   security claim.

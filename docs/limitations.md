@@ -54,16 +54,18 @@ Related: [evaluation.md](evaluation.md), [models.md](models.md), [architecture.m
   1e-3 shift in numbers that are published elsewhere in these docs. Switching versions also rebuilds
   the enrollment index, since the version is part of its digest. The what/why, including the
   decoder-vs-network attribution: [Which OpenCV version](models.md#which-opencv-version).
-- **GPU backends are refused, never faked.** `dnn.backend` accepts
-  `cpu | cuda | openvino | npu | opencl | opencl_fp16 | vulkan`, and "this build does not have it" is
-  asked of `cv::dnn::getAvailableTargets()` rather than hardcoded — so this project's OpenCV (no
-  Vulkan, no OpenVINO, no CUDA plugin) refuses `cuda`, `openvino`, `npu` and `vulkan` by name, with the
-  CMake flag a rebuild would need.
-  What is *not* promised: that an accepted token is faster. On OpenCV **5.x** the graph engine ignores
-  backends and targets (measured: `opencl` returned bit-identical features and identical per-face cost
-  as `cpu`), and the Vulkan backend in 5.1.0 carries a `@deprecated` marker of its own. CPU is the
-  tested default; the pipeline prints a `warning:` line whenever it accepts a token whose target the
-  engine will ignore.
+- **GPU backends are refused, never faked — and accepted ones are announced.** `dnn.backend` accepts
+    `cpu | cuda | openvino | npu | opencl | opencl_fp16 | vulkan`, and "does this build offer it" is
+    asked of `cv::dnn::getAvailableTargets()` rather than hardcoded: this project's OpenCV has no CUDA /
+    OpenVINO plugin, so `cuda`, `openvino` and `npu` stop the run naming the CMake flag a rebuild would
+    need. Vulkan *is* compiled in (OpenCV 5.1.0 rebuilt 2026-12-03 with `-DWITH_VULKAN=ON`), so `vulkan`
+    is accepted — and then the 5.x graph engine ignores the target and the run is bit-identical to CPU
+    (same box, same conf, `cos = 1.0000000`, same per-face cost), which the pipeline prints as a
+    `warning:` instead of letting you benchmark a CPU run. The `VULKAN` entry there is the core Vulkan
+    HAL, not a dnn execution path: 5.1's `libopencv_dnn` exports no VKCOM layer code, while a 4.13 build
+    does (`cv::dnn::Layer::initVkCom`) — an OpenCV **4.x** build with `-DWITH_VULKAN=ON` is the one that
+    would use it. CPU remains the tested default; that `warning:` line appears whenever the pipeline
+    accepts a token whose target the engine will ignore.
 - Seven `ctest` targets cover the decode gates, the tracker harness, admission accounting, the
   evaluation report, the embedder preprocessing contract (`preprocess`), the backend token table and
   its capability gate (`backend_tokens`), and the source layout itself (`layers`: include direction
