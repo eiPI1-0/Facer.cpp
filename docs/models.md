@@ -195,6 +195,17 @@ Four knobs describe the crop the model wants, and all of them are model contract
 | (p−127.5)/128-style exports | 112×112 RGB | `127.5` ×3 | `128` ×3 |
 | ImageNet-normalised exports — torchvision `Normalize([0.485,0.456,0.406],[0.229,0.224,0.225])` | as the export states | `123.675, 116.28, 103.53` | `58.395, 57.12, 57.375` |
 
+The default row is corroborated by an implementation written independently of this one: the Python
+`uniface` toolkit (4.4.0) loads **the same** `edgeface_xs_gamma_06.onnx` with
+`PreprocessConfig(input_mean=127.5, input_std=127.5, input_size=(112, 112))` and `swap_rb=True`
+(`uniface/recognition/edgeface.py`, `uniface/recognition/base.py`). Its scalar branch is
+`cv2.dnn.blobFromImage(scalefactor=1.0/127.5, mean=127.5, swapRB=True)`, i.e. `(p−127.5)/127.5` on RGB
+as well — over all 256 u8 values that agrees with `y = (p − mean)·(1/std)` to **1 ulp** (max abs
+5.96e-8) — and its `reference_alignment` is the same ArcFace 5-point template (its mouth corner is
+`70.7299, 92.2041` where this repo has `92.5066`: the two circulating variants of `arcface_src`, 0.3 px
+apart in one of five points, well below the 3–5 px fit residual). A score difference between the two
+runtimes is therefore the inference engine, not the input contract.
+
 **How to read any model card into these numbers.** They *are* the card's numbers — mean and std,
 per channel — so `transforms.Normalize(mean, std)` transcribes with no arithmetic. Two rules close
 the gaps:
