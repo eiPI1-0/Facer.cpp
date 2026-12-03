@@ -138,10 +138,25 @@ Baseline (defaults `iou 0.30` / `dist_ratio 0.60` / `max_lost 5` / `min_hits 2`)
 positives never drawn, mean box-centre error 1.70 px (peak 2.92) at 7 px/frame. The old
 tracker scored 1.98 / 5 / drawn-11-frames / 1.70 on the same sequences.
 
-Current baseline (letterbox pipeline, warp seed `12345`, 13 samples per identity):
-**within 0.845 / between −0.029 / margin 0.874**; the same harness run against the old
+Current baseline (letterbox pipeline, warp seed `12345`, 13 samples per identity, **3-identity
+corpus**): **within 0.845 / between −0.029 / margin 0.874**; the same harness run against the old
 stretch preprocessing scored 0.805 / −0.019 / 0.824. These numbers are harness-specific —
 compare only against a re-run of the same generator (an earlier, different augmentation
 draw produced 0.848 / −0.068 / 0.916, which is not comparable).
+
+They are also **corpus**-specific, which is why the harness stopped treating an absolute as a
+verdict: in one run it now scores a reference embedder over the same identities and the same warp
+draw (`--reference=`, default MobileFaceNet at 112×112, arcface contract) and the judgment is that
+ratio. On a second, harder corpus (Wikimedia Commons portraits, PD / CC-BY / NASA license filter;
+23 identities / 66 photos as currently assembled) the same MobileFaceNet scores within +0.3988 /
+between +0.0625 / **margin +0.3363**, with 19,448 within and 315,523 between pairs — there the old
+absolute line `margin < 0.30` would have condemned a real FR model (`edgeface_xs` +0.2834 =
+**0.84×** reference), while a non-FR backbone sits at **0.75×**. The ratios moved by <0.02 between
+the two corpora (0.86 / 0.76 → 0.84 / 0.75) while the absolutes moved by 2.5×; that is the whole
+reason for measuring the comparison instead of quoting a constant.
+
+`run_ab` reseeds the warp RNG at entry: without it a second pass inside one process keeps drawing
+from the advanced state, and the same model on the same corpus reported two different margins
+(+0.340668 vs +0.346036).
 
 ---

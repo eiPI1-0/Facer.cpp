@@ -39,6 +39,19 @@ than a strict versioning scheme.
   per-channel 相对好的单标量只多 `−0.0016`：同一份 harness 上 mobilefacenet 是 `+0.7642`，差距在
   embedder 本身，不在预处理。表与结论在 `docs/models.md#swapping-the-embedder`。
 
+- **A/B harness 的“不像人脸模型”判据从常数换成同语料参考模型（`tests/augmentation_ab.cpp`）。**
+  旧的 `margin < 0.30` 是绝对线，而 margin 的绝对值是语料相关的：3 身份语料上 mobilefacenet
+  是 `+0.874`，25 身份语料上只有 `+0.3407`（within `+0.4066`、between `+0.0659`、
+  41,925 同人对 / 836,550 异人对）——同一条线会把真的人脸模型 `edgeface_xs`（`+0.2926`）误判。
+  现在 harness 自己再跑一遍参考模型（默认 `models/mobilefacenet.onnx`，112×112，arcface 契约，
+  `--reference=<path|none>` 可换可关），同一身份集、同一次 warp 抽样，打印 `model / reference`
+  比值；`< 0.50` 才怀疑“不是人脸模型或预处理不对”，`0.50–0.95` 只报“比参考差但不是那个形状”。
+  实测比值：`mobilenetv2` 0.760、`edgeface_xs` 0.859（同一语料）。顺带修了一个真 bug：
+  warp 用的 `std::mt19937` 是**全局且只在启动时播种**，所以同一进程里的第二跑会沿着上一次
+  的序列继续抽 —— 同一模型同一语料得到两个 margin（`+0.340668` vs `+0.346036`）。现在
+  `run_ab` 每次都 `rng.seed(WARP_SEED)`，参考跑打印出的 margin 与单独跑该模型一字不差。
+  “Fused baseline (AGENTS.md): +0.845 …” 那行写死的期望也删了，换成当次量出来的参考。
+
 ### Added
 
 - **A/B harness 现在也能换 embedder（`tests/augmentation_ab.cpp`）。** 位置参数一字不改仍然成立
@@ -48,7 +61,8 @@ than a strict versioning scheme.
   `FeatureExtractor` 的**构造参数**（与生产路径同一个理由：注册发生在构造里），对齐窗口跟着
   embedder 的输入尺寸走（生产里是 `extractor.inputSize()`）。结果里多了特征维数与成功提取数；
   within 与 between 同时接近 1 时显式警告（喂错输入区间不报错，只把两个均值一起推高），
-  margin < 0.30 提示“要么不是人脸识别模型，要么预处理不对”；未知 flag / 坏 range 硬停。
+  margin < 0.30 提示“要么不是人脸识别模型，要么预处理不对”（**这条绝对线已在下面的 Changed 里
+  换成同语料参考模型的比值**）；未知 flag / 坏 range 硬停。
   实测：默认约定下 mobilefacenet `+0.7418 / −0.0225 / +0.7642`（= 当前基线，与改动前同一组数字）；
   `--embed-range=raw_pixels` 把它打成 within +0.987 / between +0.959 并触发警告 —— 警告会自己响。
 

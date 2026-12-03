@@ -227,8 +227,14 @@ come from: fused YuNet 160×120, three identities, 12 warps + original each, see
 
 Feeding the real contract is worth **+0.041** over feeding the wrong one, and it is what the model
 was trained with — but on this export it is *not* worth more than a well-fit scalar. MobileFaceNet
-on the same generator and same generator settings scores **+0.7642**: the remaining gap is the
-embedder, not the preprocessing. Do not expect per-channel mean/std to rescue a weak model.
+on the same generator and same generator settings scores **+0.7642** (3-identity corpus): the
+remaining gap is the embedder, not the preprocessing. Do not expect per-channel mean/std to rescue
+a weak model. Absolute margins do not travel between corpora — on a harder Commons-portrait corpus
+(23 identities / 66 photos) the same MobileFaceNet scores **+0.3363** — so the harness prints a
+reference margin measured in the same run on the same identities and the same warp draw
+(`--reference=`, default MobileFaceNet); read the ratio, not the absolute. Those ratios do travel:
+`edgeface_xs` 0.86× → 0.84× and a non-FR backbone 0.76× → 0.75× across the two corpora, while the
+absolutes moved by 2.5×.
 
 ---
 

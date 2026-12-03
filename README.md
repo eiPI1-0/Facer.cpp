@@ -211,7 +211,9 @@ wrong.
   landmark pairing chosen by lowest fit residual. Correct pairing fits at 3–5 px RMS; every wrong
   pairing lands at 16–23 px.
 - **Letterbox, don't stretch.** Stretching a non-4:3 frame into the detector's canvas distorts faces:
-  within-identity cosine 0.805 → 0.845, separation margin 0.824 → 0.874 once fixed; a two-person
+  within-identity cosine 0.805 → 0.845, separation margin 0.824 → 0.874 once fixed (a 3-identity
+  corpus — margin absolutes are corpus-specific, so read them as a pair from one run, never across
+  corpora); a two-person
   composite matches 0.959/0.843 instead of 0.586/0.696. Interpolation was not the cause
   (`INTER_AREA` alone: 0.800); the aspect ratio was.
 - **Two association gates, not one.** A single IoU gate cannot keep a face together at the frame

@@ -32,8 +32,11 @@
 //   augmentation_ab models/yunet_120x160.onnx 160 120 data/ \
 //       --embedder=models/mobilenetv2.onnx --embed-contract=imagenet  # torchvision 归一化
 //
-// 预期输出（fused 基线 + MobileFaceNet，来自 AGENTS.md）：
-//   within ≈0.845, between ≈−0.029, margin ≈0.874
+// 判据是**同一次运行里量出来的参考模型**（默认 models/mobilefacenet.onnx + arcface 契约，
+// 同一身份集、同一次 warp 抽样），不是写死的常数：margin 的绝对值是语料相关的。
+// 25 身份的本机语料上 MobileFaceNet 只有 margin +0.34，而 3 身份的旧语料上是 +0.874
+// ——同一条“<0.30 就可疑”的线在前者会把真的人脸模型（edgeface_xs，0.293）误判。
+// 换语料时看比值，不看绝对值：--reference=none 可以关掉参考跑。
 
 #include <cmath>
 #include <cstdio>
@@ -58,7 +61,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::mt19937 rng(12345);
+// 每次 run_ab 都重新播种（见下的 rng.seed）：配对 A/B 的前提是两跑看到**同一次**抽样。
+// 它以前只在程序启动时播一次，同进程里的第二跑就沿着上一次的序列继续抽 ——
+// 同一个模型同一个语料会得到两个不同的 margin（实测 0.340668 vs 0.346036）。
+constexpr unsigned WARP_SEED = 12345;
+std::mt19937 rng(WARP_SEED);
 
 double true_cosine(const cv::Mat& a, const cv::Mat& b) {
     double na = cv::norm(a), nb = cv::norm(b);
@@ -111,9 +118,11 @@ struct ABResult {
 // 提前退出时用的空结果（调用方会把它当成“未测成”而不是 0 分）。
 ABResult r_empty() { return ABResult{}; }
 
+// verbose=false 用于参考模型那一跑：每人一行的进度输出只要一次。
 ABResult run_ab(const std::string& det_model, int det_w, int det_h,
                 const std::string& data_dir, const std::string& emb_model,
-                cv::Size emb_size, const NetPreprocess& pre) {
+                cv::Size emb_size, const NetPreprocess& pre, bool verbose = true) {
+    rng.seed(WARP_SEED);   // 配对比较的前提：被测试跑与参考跑的 warp 抽样逐字相同
     DNNConfig cfg = DNNConfig::cpu();
     Detector detector(det_model, {det_w, det_h}, 0.6f, 0.3f, 750, cfg);
     // 预处理是构造参数（与生产路径同一个理由）：变体特征与对齐窗口必须同源。
@@ -165,8 +174,9 @@ ABResult run_ab(const std::string& det_model, int det_w, int det_h,
         if (!person_feats.empty()) {
             per_person_feats.push_back(std::move(person_feats));
             person_names.push_back(person);
-            std::printf("  %s: %d variant embeddings\n", person.c_str(),
-                        (int)per_person_feats.back().size());
+            if (verbose)
+                std::printf("  %s: %d variant embeddings\n", person.c_str(),
+                            (int)per_person_feats.back().size());
         }
     }
 
@@ -220,6 +230,8 @@ int main(int argc, char* argv[]) {
                      "         [--embed-mean=r,g,b] [--embed-std=r,g,b]  "
                      "(0..255 像素域，按模型看到的通道序)\n"
                      "         [--embed-swaprb=0|1]\n"
+                     "         [--reference=<path|none>]  同语料参考模型，默认 "
+                     "models/mobilefacenet.onnx（112x112, arcface 契约）\n"
                      "  flag 按出现顺序生效，后面的覆盖前面的。\n"
                      "  Example: %s models/yunet_120x160.onnx 160 120\n"
                      "           %s models/yunet_120x160.onnx 160 120 data/ "
@@ -231,6 +243,7 @@ int main(int argc, char* argv[]) {
 
     std::vector<std::string> pos;
     std::string emb_model = "models/mobilefacenet.onnx";
+    std::string ref_model = "models/mobilefacenet.onnx";   // 同语料参考；none = 关掉
     cv::Size emb_size{112, 112};
     NetPreprocess pre = NetPreprocess::arcface();
 
@@ -301,6 +314,8 @@ int main(int argc, char* argv[]) {
             return 2;
         } else if (take_flag(i, "--embed-swaprb", v)) {
             pre.swap_rb = (v == "1" || v == "true");
+        } else if (take_flag(i, "--reference", v)) {
+            ref_model = v;
         } else if (a.rfind("--", 0) == 0) {
             std::fprintf(stderr, "unknown flag: %s\n", a.c_str());
             usage();
@@ -332,9 +347,36 @@ int main(int argc, char* argv[]) {
                 (pre.inv_std[1] ? 1.0 / pre.inv_std[1] : 0.0),
                 (pre.inv_std[2] ? 1.0 / pre.inv_std[2] : 0.0),
                 pre.swap_rb ? 1 : 0);
-    std::printf("Warp seed: 12345, 12 warps + original per identity\n\n");
+    std::printf("Warp seed: %u, 12 warps + original per identity\n\n", WARP_SEED);
 
-    ABResult r = run_ab(det_model, det_w, det_h, data_dir, emb_model, emb_size, pre);
+    // 模型路径写错时 OpenCV 在构造 FeatureExtractor 时抛：harness 也要给一句能读的错，
+    // 而不是 terminate called（参考模型同理）。
+    ABResult r;
+    try {
+        r = run_ab(det_model, det_w, det_h, data_dir, emb_model, emb_size, pre);
+    } catch (const cv::Exception& e) {
+        std::fprintf(stderr, "embedder 加载失败（%s）：%s\n", emb_model.c_str(), e.what());
+        return 3;
+    }
+
+    // 参考模型：同一 data_dir、同一 warp 种子，只有 embedder 与喂法换成仓库默认。
+    // 它就是这条语料上“已知能用的分数”，判据跟它比，不跟 AGENTS 里的历史数字比。
+    const bool ref_is_same =
+        (ref_model == emb_model) && (emb_size == cv::Size(112, 112)) &&
+        pre.mean[0] == 127.5 && pre.mean[1] == 127.5 && pre.mean[2] == 127.5 &&
+        pre.inv_std[0] == 1.0 / 127.5 && pre.inv_std[1] == 1.0 / 127.5 &&
+        pre.inv_std[2] == 1.0 / 127.5 && pre.swap_rb;
+    ABResult ref = r_empty();
+    if (!ref_model.empty() && ref_model != "none" && !ref_is_same) {
+        std::printf("\n--- reference run: %s (112x112, arcface 契约) ---\n", ref_model.c_str());
+        try {
+            ref = run_ab(det_model, det_w, det_h, data_dir, ref_model, cv::Size(112, 112),
+                         NetPreprocess::arcface(), /*verbose=*/false);
+        } catch (const cv::Exception& e) {
+            std::fprintf(stderr, "reference 加载失败（%s）：%s —— 比值不可用，只好看绝对值本身。\n",
+                         ref_model.c_str(), e.what());
+        }
+    }
 
     std::printf("\n=== Result ===\n");
     std::printf("feature dim                 : %d\n", r.dim);
@@ -353,12 +395,31 @@ int main(int argc, char* argv[]) {
         std::printf("\nWARNING: within 与 between 同时接近 1 —— 典型“输入约定喂错”的形状。\n"
                     "         查 docs/models.md#swapping-the-embedder，换 --embed-contract / "
                     "--embed-mean / --embed-std / --embed-swaprb 重跑。\n");
-    } else if (r.margin < 0.30) {
-        std::printf("\nNOTE: margin 很小（<0.30）——要么不是人脸识别模型，要么预处理不对。\n");
+    } else if (ref.n_feat > 0 && ref.margin > 0.02) {
+        const double ratio = r.margin / ref.margin;
+        if (ratio < 0.50)
+            std::printf("\nNOTE: margin 只有同语料参考模型的 %.2f 倍 —— 要么不是人脸识别模型，"
+                        "要么预处理不对。\n", ratio);
+        else if (ratio < 0.95)
+            std::printf("\nNOTE: margin 是参考模型的 %.2f 倍（比参考差，但不是“没认出来”的形状）。\n",
+                        ratio);
+    } else if (ref_model == "none" && r.margin < 0.30) {
+        // 没有参考可比时才退回绝对线，并说明它不是判据。
+        std::printf("\nNOTE: margin <0.30 —— 但没有参考模型可比（--reference=none），"
+                    "这条绝对线是语料相关的，别当判据。\n");
     }
 
-    std::printf("\nFused baseline (AGENTS.md): within +0.845, between −0.029, margin +0.874\n");
-    std::printf("只与同一身份集 + 同一次 warp 抽样重跑的基线比（身份集变了 warp 抽样会变）。\n");
+    if (ref.n_feat > 0) {
+        std::printf("\nreference (同语料、同 warp 抽样): within %+.6f, between %+.6f, margin %+.6f\n",
+                    ref.within_mean, ref.between_mean, ref.margin);
+        std::printf("model / reference margin 比值 : %.3f  (%s vs %s)\n",
+                    ref.margin ? r.margin / ref.margin : 0.0, emb_model.c_str(),
+                    ref_model.c_str());
+    } else if (!ref_is_same && !ref_model.empty() && ref_model != "none") {
+        std::printf("\nreference 没跑出特征（%s：加载失败，或这份语料里检不到脸）—— "
+                    "比值不可用，只好看绝对值本身。\n", ref_model.c_str());
+    }
+    std::printf("跨语比的绝对数字没有意义：身份集变了，warp 抽样也跟着变。\n");
 
     return 0;
 }
