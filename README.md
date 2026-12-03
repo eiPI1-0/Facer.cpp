@@ -1,3 +1,5 @@
+**English** · [简体中文](README.zh-CN.md)
+
 <div align="center">
 
 <h1>Facer.cpp</h1>
@@ -31,7 +33,7 @@ the end <code>bob</code> sits partly past the right edge. Same scene as one cris
 
 | code | footprint | latency | throughput | false accepts |
 |---|---|---|---|---|
-| **8.7k** lines of C++17, 55 files | **8.1 MiB** of weights, 112 MB RSS | **5.7 ms** per face | **135 req/s** (p50 74 ms, 4 workers) | **1.3%** at 610 people |
+| **9.9k** lines of C++17, 56 files | **7.3 MiB** of weights, 112 MB RSS | **5.7 ms** per face | **135 req/s** (p50 74 ms, 4 workers) | **1.3%** at 610 people |
 
 Detect → align → embed → track → match, plus an HTTP service and a JSON-RPC/MCP server — all
 written here, all measured here, all on CPU.
@@ -279,7 +281,6 @@ EERs 2.5-2.6%, AUCs 0.9877 vs 0.9886) - the current default's advantage is a low
 at the far tail, and its cost is 1.9x per face. That is also why 0.45 was **not** re-tuned: no measurement on this
 machine separates the two exports at any threshold, and inventing a number for a tail you cannot
 certify is how a threshold becomes a superstition.
-| 1:1 EER | threshold ≈ 0.18, rate ≈ 4.1% |
 
 | build & checks | measured |
 |---|---|
@@ -433,7 +434,7 @@ author uses.
 ## Changes
 
 See [CHANGELOG.md](CHANGELOG.md) for what this revision fixed, added and measured (older revisions
-are in `git log`; releases are tagged, latest `v1.3.0`).
+are in `git log`; releases are tagged, latest `v1.6.0`).
 
 ## License
 
