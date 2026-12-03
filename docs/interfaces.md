@@ -88,7 +88,7 @@ if ./facer verify suspect.jpg --name alice > /dev/null; then echo present; else 
 ### demo — the interactive window
 
 ```sh
-./facer demo <source> [cpu|cuda|openvino|opencl|opencl_fp16|vulkan] [batch|nobatch]
+./facer demo <source> [cpu|cuda|openvino|npu|opencl|opencl_fp16|vulkan] [batch|nobatch]
              [--config <path>] [--set key=value] [--dump-config]
 ```
 
@@ -100,9 +100,10 @@ frame until you press `Esc`, instead of exiting immediately.
 ```sh
 ./facer 0                          # camera 0, CPU backend (legacy form of `demo`)
 ./facer demo 1 cuda                # CUDA backend (needs OpenCV built with CUDA)
-./facer demo 0 openvino            # Inference Engine backend
-./facer demo 0 opencl              # OpenCL through OpenCV's own ocl4dnn (4.x engine only)
-./facer demo 0 vulkan              # VKCOM (needs an OpenCV built -DWITH_VULKAN=ON)
+./facer demo 0 openvino            # OpenVINO backend, CPU target
+./facer demo 0 npu                 # same backend, Intel NPU (OpenVINO 2024+ plugin + a device)
+./facer demo 0 opencl              # OpenCL target of the OPENCV backend (the 4.x engine)
+./facer demo 0 vulkan              # VKCOM backend (needs an OpenCV built -DWITH_VULKAN=ON)
 ./facer demo 0 nobatch             # force per-face forward passes
 ./facer photo.jpg                  # single image
 ./facer clip.mp4                   # video file
@@ -119,21 +120,32 @@ means. If it does not, the run refuses with the reason and what a rebuild would 
 (`-DWITH_VULKAN=ON`, `-DWITH_OPENVINO=ON`, …) — it does not quietly fall back to CPU, because a GPU
 flag that silently runs on CPU is how a GPU benchmark ends up being a CPU benchmark.
 
-Two things that token list must not let you forget:
+Three things that token list must not let you forget:
 
-- **OpenCV 5.x's graph engine ignores backends and targets.** `setPreferableBackend` answers
-  `StsNotImplemented` and OpenCV logs one `CV_LOG_WARNING` (`"Targets are not supported by the new
-  graph engine for now"`), then carries on. Measured on this machine's 5.1.0: `opencl` gives
-  **bit-identical features** to `cpu`, the same scores, and the same per-face cost as an isolated
-  forward (5.19–5.25 ms across CPU / OPENCL / OPENCL_BASE / OPENCL_FP16 / Vulkan). So a non-CPU token
-  that this build *does* offer still runs on CPU there; the pipeline prints a `warning:` line saying
-  so instead of letting you benchmark a CPU run.
-- **OpenCL is not a separate backend** — it is `DNN_BACKEND_OPENCV` + `DNN_TARGET_OPENCL*`
-  (OpenCV's own ocl4dnn layer, a 4.x thing), while Vulkan is its own `DNN_BACKEND_VKCOM`. The table
-  keeps that difference on the token, so a caller never types an enum pair.
+- **OpenCV 5.x's graph engine ignores backends and targets.** `setPreferableBackend` /
+  `setPreferableTarget` answer `StsNotImplemented` and OpenCV logs one `CV_LOG_WARNING`
+  (`"Targets are not supported by the new graph engine for now"`), then carries on. Measured on this
+  machine's 5.1.0 — isolated `FeatureExtractor::extract`, one face, median of 20: **CPU 6.21 ms /
+  OPENCL 6.29 ms / OPENCL_FP16 5.95 ms**, and the three features are **bit-identical** (cosine to the
+  CPU reference `1.0000000`, same box, same detector conf `0.99816`). So a token this build *does*
+  offer still runs on CPU there, and the pipeline prints a `warning:` line saying so instead of
+  letting you benchmark a CPU run. (That is also why the token→engine mapping is written but never
+  claimed to be faster here: this machine has exactly one OpenCV, 5.1.0.)
+- **`getAvailableTargets()` is the only honest source.** This build answers `[ CPU, OPENCL,
+  OPENCL_FP16 ]` for the `OPENCV` backend — there is no `OPENCL_BASE` in 5.x's `Target` enum — and
+  **empty** for `INFERENCE_ENGINE`, `VKCOM`, `CUDA`, `WEBNN`, `TIMVX` and `CANN`. Do not transcribe
+  that list into prose or code: ask the library at startup (`dnn_backend_supported`).
+- **A token is a `(backend, target)` pair, and some pairs are deliberately not tokens.** OpenCL is not
+  a backend (it is the `OPENCV` backend's own OpenCL implementation, the 4.x engine); Vulkan is its own
+  `DNN_BACKEND_VKCOM`; `openvino` and `npu` share the `INFERENCE_ENGINE` backend and differ only in the
+  device. Left out on purpose: `MYRIAD` (the NCS2 USB stick — OpenVINO dropped it in 2023, and it used
+  to be what `openvino` asked for, which made that token unusable without one plugged in), `HDDL`,
+  `FPGA`, `CUDA_FP16`, and `CPU_FP16` (added in OpenCV 4.10, so the CI build — distro 4.6 — cannot even
+  name it). Adding one is one row in the table plus one assertion in the test.
 
 `ctest` target `backend_tokens` pins all of it — the table, each token's `(backend, target)` mapping,
-the refusal path, and the version split — with no weights, in 0.14 s.
+that our support check agrees with `getAvailableTargets`, the refusal path, and the version split —
+with no weights.
 
 A display is required (`cv::imshow`); on a headless machine use `xvfb-run` or an `Xvfb`
 display.

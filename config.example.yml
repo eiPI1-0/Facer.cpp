@@ -90,7 +90,7 @@ tracker.min_hits: 2
 align.border: constant
 
 # --- backend ---
-# cpu, cuda, openvino, opencl, opencl_fp16, vulkan - every token but cpu needs an OpenCV build that has it (checked at startup through cv::dnn::getAvailableTargets, so a missing Vulkan/CUDA/OpenVINO plugin fails loudly naming what to rebuild, instead of quietly running on CPU). Measured on OpenCV 5.1.0: the 5.x graph engine ignores backends and targets entirely (OPENCL/OPENCL_FP16 gave bit-identical features and identical latency to CPU), so on 5.x a non-CPU token warns on stderr and still runs on CPU - the classic 4.x engine is the one that uses these targets
+# cpu, cuda, openvino, npu, opencl, opencl_fp16, vulkan - every token but cpu needs an OpenCV build that has it (checked at startup through cv::dnn::getAvailableTargets, so a missing Vulkan/CUDA/OpenVINO plugin fails loudly naming what to rebuild, instead of quietly running on CPU). Measured on OpenCV 5.1.0: the 5.x graph engine ignores backends and targets entirely (OPENCL/OPENCL_FP16 gave bit-identical features and identical latency to CPU), so on 5.x a non-CPU token warns on stderr and still runs on CPU - the classic 4.x engine is the one that uses these targets
 dnn.backend: cpu
 # 0 = auto by backend (batch is a regression on the OpenCV CPU backend), 1 = force batch, -1 = force one-at-a-time
 dnn.batch_mode: 0

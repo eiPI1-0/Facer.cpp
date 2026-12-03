@@ -325,10 +325,11 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
 - **二进制里没有 TLS，也没有反向代理。** `serve` 默认只绑 `127.0.0.1`；在它前面终止 TLS。
   `deploy/nginx` 给了示例。
 - **GPU 后端是被拒绝，不是被假装。** `dnn.backend` 接受
-  `cpu | cuda | openvino | opencl | opencl_fp16 | vulkan`，而"这个 OpenCV 构建有没有它"是去问
-  `cv::dnn::getAvailableTargets()`，不是抄一张硬编码的表 —— 本项目所用的 OpenCV 没有 Vulkan / CUDA /
-  OpenVINO 插件，所以那三个会直接停止运行，并说出重建需要的 CMake 开关（`-DWITH_VULKAN=ON` 等），
-  而不是背着你跑在 CPU 上。**不**承诺的是"被接受的 token 就更快"：OpenCV 5.x 的图引擎会忽略
+  `cpu | cuda | openvino | npu | opencl | opencl_fp16 | vulkan` —— 一个 token 就是一对
+  `(backend, target)`，所以 `openvino` 与 `npu` 是同一个引擎换设备 —— 而"这个 OpenCV 构建有没有它"是去问
+  `cv::dnn::getAvailableTargets()`，不是抄一张硬编码的表：本项目所用的 OpenCV 没有 Vulkan / CUDA /
+  OpenVINO 插件，所以 `cuda`、`openvino`、`npu`、`vulkan` 会直接停止运行，并说出重建需要的 CMake 开关
+  （`-DWITH_VULKAN=ON` 等），而不是背着你跑在 CPU 上。**不**承诺的是"被接受的 token 就更快"：OpenCV 5.x 的图引擎会忽略
   backend 与 target（实测：`opencl` 与 `cpu` 的特征逐位相同、每脸代价也相同），pipeline 会在 stderr
   上说明。CPU 是测过的默认；`backend_tokens` 这个 ctest target 钉住了词表、映射和拒绝路径。
 - **模板不加密存储。** `gallery.idx` 是明文 512 维向量加姓名，权限 `0600`；缓解手段是文件模式和

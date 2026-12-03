@@ -79,6 +79,9 @@ const std::vector<std::string>& dnn_backend_names();
 // "cpu, cuda, openvino, opencl, opencl_fp16, vulkan" —— 错误消息与 --dump-config 的注释都用它，
 // 所以加一个后端不会在文案里漏掉自己。
 std::string dnn_backend_name_list();
+// 同上，但只列这个构建**真能用**的那几个：拒绝消息里那句"换一个"用它而不是全表，
+// 否则会把刚被拒的那两个再推荐一遍（真的错过）。
+std::string dnn_supported_name_list();
 bool dnn_backend_known(const std::string& name);
 bool dnn_backend_supported(const std::string& name);
 
@@ -90,11 +93,13 @@ bool dnn_backend_supported(const std::string& name);
 DNNConfig dnn_config_from_name(const std::string& name);
 
 // 非 CPU 的 target 会被引擎真的采纳吗？OpenCV 5 的图引擎目前把 backend/target 全忽略
-// （`setPreferableTarget: Targets are not supported by the new graph engine for now`），
-// 实测 5.1.0：OPENCL / OPENCL_FP16 的特征与 CPU **逐位相同**、延迟相同（0.80 / 0.86 / 0.77 ms
-// 检测，6.36 / 6.30 / 6.15 ms 提特征），即 5.x 上这些 token 是**诚实的空操作**；只有 4.x 的
-// 经典引擎会把它们用在 GPU 上。5.x 引擎一旦支持 target，这个函数改成真有探测（同一条实测结论
-// 也在此与 docs/configuration.md 一起改）。
+// （`setPreferableBackend` / `setPreferableTarget: Targets are not supported by the new graph
+// engine for now`）。实测 5.1.0（依次 CPU / OPENCL / OPENCL_FP16）：特征**逐位相同**
+// （cos = 1.0000000，同一个框、同一个 conf），代价在噪声里：`OPENCV_NUM_THREADS=8` 下
+// 检测 0.77 / 0.80 / 0.86 ms、提特征 6.15 / 6.36 / 6.30 ms；默认线程下重测 6.21 / 6.29 /
+// 5.95 ms。即 5.x 上这些 token 是**诚实的空操作**；只有 4.x 的经典引擎会把它们用在 GPU 上。
+// 5.x 引擎一旦支持 target，这个函数改成真有探测（同一结论的数字与重测配方在
+// docs/interfaces.md 的 demo 一节，改的时候三处一起改）。
 bool dnn_target_honoured();
 
 // 应用级流水线：detector + extractor + gallery。

@@ -128,8 +128,16 @@ struct BackendToken {
 const BackendToken kBackendTokens[] = {
     {"cpu",         cv::dnn::DNN_BACKEND_OPENCV,           cv::dnn::DNN_TARGET_CPU,         nullptr},
     {"cuda",        cv::dnn::DNN_BACKEND_CUDA,             cv::dnn::DNN_TARGET_CUDA,        "an OpenCV built with CUDA support (-DWITH_CUDA=ON)"},
-    {"openvino",    cv::dnn::DNN_BACKEND_INFERENCE_ENGINE, cv::dnn::DNN_TARGET_MYRIAD,      "an OpenCV built with OpenVINO support (-DWITH_OPENVINO=ON) and a MYRIAD device"},
-    // OpenCL 不是独立 backend，是 OPENCV backend 的一个 target（ocl4dnn）。
+    // OpenVINO 的默认 target 是 CPU：5.1.0 头文件里那一行写 "supported targets: CPU, OPENCL,
+    // OPENCL_FP16"，4.13 的同一行再加上 MYRIAD / HDDL / NPU。所以一个名叫 openvino 的 token 去问
+    // MYRIAD（NCS2 那根 USB 棒，OpenVINO 2023 起已放弃）是永远用不上的形状：没插棒就报错，插了棒
+    // 也不是多数人要的东西。设备各给一个 token，backend 共用。
+    {"openvino",    cv::dnn::DNN_BACKEND_INFERENCE_ENGINE, cv::dnn::DNN_TARGET_CPU,         "an OpenCV built with OpenVINO support (-DWITH_OPENVINO=ON)"},
+    // 同一 backend 的 NPU target（OpenVINO 2024+ 的 Intel NPU 插件）：与 openvino 只差设备，
+    // 所以在词表里是一行，而不是一个新概念。
+    {"npu",         cv::dnn::DNN_BACKEND_INFERENCE_ENGINE, cv::dnn::DNN_TARGET_NPU,         "an OpenCV built with OpenVINO support (-DWITH_OPENVINO=ON) plus an NPU device and its plugin (OpenVINO 2024+)"},
+    // OpenCL 不是独立 backend，是 OPENCV backend 的一个 target：走 OpenCV 自己的 OpenCL 实现
+    // （4.x 经典引擎里每个 layer 的 OCL 变体）。
     {"opencl",      cv::dnn::DNN_BACKEND_OPENCV,           cv::dnn::DNN_TARGET_OPENCL,      "OpenCV 4.x (its classic engine); OpenCV 5's graph engine ignores targets"},
     {"opencl_fp16", cv::dnn::DNN_BACKEND_OPENCV,           cv::dnn::DNN_TARGET_OPENCL_FP16, "OpenCV 4.x with an fp16-capable OpenCL device; OpenCV 5's graph engine ignores targets"},
     // VKCOM 反过来是独立 backend，只认 VULKAN 一个 target。
@@ -210,12 +218,27 @@ bool dnn_backend_supported(const std::string& name) {
     }
 }
 
+// 只列这个构建**真能用**的 token。拒绝消息里那句"换一个"必须只推荐能用的：把刚被拒的那两个
+// 再列一遍是自相矛盾，而直接拄全表就是这种自相矛盾的产生方式。
+std::string dnn_supported_name_list() {
+    std::string out;
+    for (const auto& token : kBackendTokens) {
+        if (!dnn_backend_supported(token.name)) continue;
+        if (!out.empty()) out += ", ";
+        out += token.name;
+    }
+    // (OPENCV, CPU) 不会缺席；真缺席时也说一个不空的话，而不是推荐一个空列表。
+    return out.empty() ? std::string("cpu") : out;
+}
+
 bool dnn_target_honoured() {
     // 实测结论，不是猜测：OpenCV 5.1.0 的图引擎在 setPreferableBackend/Target 上只打一行
     // CV_LOG_WARNING（"Back-ends/Targets are not supported by the new graph engine for now"），
-    // 然后完全在 CPU 上跑 —— 同一个人脸在 OPENCL / OPENCL_FP16 下的特征与 CPU 逐位相同
-    // （cos = 1.0000000），检测同样是 0.80/0.86/0.77 ms、提特征 6.36/6.30/6.15 ms，全在噪声里。
-    // 所以 5.x 上这些 token 是**诚实的空操作**，只有 4.x 的经典引擎会用上它们。
+    // 然后完全在 CPU 上跑。这个构建上 OPENCL / OPENCL_FP16 的特征与 CPU 的余弦 = 1.0000000，
+    // 每脸代价与 CPU 同一个数（数字与重测配方在 docs/interfaces.md 的 demo 一节）。
+    // 所以 5.x 上这些 token 是**诚实的空操作**，只有 4.x 的经典引擎会把它们用在 GPU 上。
+    // 另一条别照抄记忆的理由：5.1.0 的 Target 枚举里没有 OPENCL_BASE，
+    // getAvailableTargets(OPENCV) 的真实回答是 [ CPU, OPENCL, OPENCL_FP16 ] —— 问库，别背表。
     return CV_VERSION_MAJOR < 5;
 }
 
@@ -234,9 +257,13 @@ DNNConfig dnn_config_from_name(const std::string& name) {
             " does not provide that target (it offers " +
             (offered.empty() ? std::string("no target at all for that backend") : "[ " + offered + " ]") +
             "). Nothing is silently downgraded to CPU: rebuild OpenCV with that support, or pick " +
-            backend_token_list());
+            dnn_supported_name_list());
     }
-    if (token->target != cv::dnn::DNN_TARGET_CPU && !dnn_target_honoured()) {
+    // “你问的东西这个引擎不会用”= 不是（OPENCV backend，CPU target）这个组合。注意不能只看 target：
+    // openvino 现在映射到 (INFERENCE_ENGINE, CPU)，target 就是 CPU，可 backend 仍旧会被 5.x 的
+    // 图引擎忽略 —— 只看 target 会在最典型的那条路径上闭嘴。
+    if ((token->backend != cv::dnn::DNN_BACKEND_OPENCV || token->target != cv::dnn::DNN_TARGET_CPU) &&
+        !dnn_target_honoured()) {
         // 一次、一个地方、所有外壳（demo/serve/mcp/identify）都得到同一句话。
         static std::once_flag announced;
         std::call_once(announced, [&] {

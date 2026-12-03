@@ -55,9 +55,10 @@ Related: [evaluation.md](evaluation.md), [models.md](models.md), [architecture.m
   the enrollment index, since the version is part of its digest. The what/why, including the
   decoder-vs-network attribution: [Which OpenCV version](models.md#which-opencv-version).
 - **GPU backends are refused, never faked.** `dnn.backend` accepts
-  `cpu | cuda | openvino | opencl | opencl_fp16 | vulkan`, and "this build does not have it" is asked
-  of `cv::dnn::getAvailableTargets()` rather than hardcoded — so this project's OpenCV (no Vulkan, no
-  OpenVINO, no CUDA plugin) refuses those three by name, with the CMake flag a rebuild would need.
+  `cpu | cuda | openvino | npu | opencl | opencl_fp16 | vulkan`, and "this build does not have it" is
+  asked of `cv::dnn::getAvailableTargets()` rather than hardcoded — so this project's OpenCV (no
+  Vulkan, no OpenVINO, no CUDA plugin) refuses `cuda`, `openvino`, `npu` and `vulkan` by name, with the
+  CMake flag a rebuild would need.
   What is *not* promised: that an accepted token is faster. On OpenCV **5.x** the graph engine ignores
   backends and targets (measured: `opencl` returned bit-identical features and identical per-face cost
   as `cpu`), and the Vulkan backend in 5.1.0 carries a `@deprecated` marker of its own. CPU is the

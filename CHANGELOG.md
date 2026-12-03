@@ -24,42 +24,69 @@ than a strict versioning scheme.
   扫描抽成纯函数 `eer_11`，`tests/evaluation.cpp` 加 14 条断言（含复刻线上症状的**双尖峰**用例）。
   变异验证：换回旧判定 -> 6 条失败；换回四值平均 -> 2 条失败。AUC、matched-FAR、阈值网格未动。
 
+- **上一条里我自己写错的两处已按重测更正**（不把错误数字留在对外文档里）：5.1.0 的 `Target` 枚举里
+  **没有** `OPENCL_BASE`，`getAvailableTargets(OPENCV)` 的真实回答是 `[CPU, OPENCL, OPENCL_FP16]`；
+  那组 "CPU 5.25 / OPENCL 5.19 / OPENCL_BASE 5.24 / VKCOM 5.24 ms" 与 "`OPENCL` 与 `OPENCL_BASE` 在
+  OpenCL 构建上同速" 是凭印象写的 —— 本机只有一个 OpenCV（5.1.0），没有第二套 OpenCL 构建可谈。
+  现在写的是重测值（6.21 / 6.29 / 5.95 ms，三份特征逐位相同），文档里也明写"别背 target 列表，去问
+  库"。顺带：词表位置写成 `config.cpp`，实际在 `api.cpp`。
+
 ### Added
 
-- **`dnn.backend` 扩到六项，并且"这个 OpenCV 构建没有它"从此硬停：
-  `cpu | cuda | openvino | opencl | opencl_fp16 | vulkan`。** 起因是"vulkan 没编进 OpenCV，但我们得
-  支持它，以后再编一个 vulkan 版的"。四件事：
+- **`dnn.backend` 扩到七项，并且"这个 OpenCV 构建没有它"从此硬停：
+  `cpu | cuda | openvino | npu | opencl | opencl_fp16 | vulkan`。** 起因是"vulkan 没编进 OpenCV，
+  但我们得支持它，以后再编一个 vulkan 版的"，随后又补了一句"还有一个 NPU target 可以加"。五件事：
 
-  1. **词表只有一处。** `src/app/config.cpp` 里的 `BackendToken` 表是 token →
+  1. **词表只有一处。** `src/app/api.cpp` 里的 `BackendToken` 表是 token →
      (`cv::dnn::Backend`, `cv::dnn::Target`) 的唯一来源：`knobs()` 的注释、`validate_config` 的报错、
      demo 的位置参数（`./facer 0 vulkan`）、以及 `/readyz` 与 `model` JSON 里的后端名都从它生成。
-     `src/app/api.cpp` 里旧的那条 `if/else` switch 已删 —— 它比新词表少 `opencl*` 两项，正是"两处词表
-     已经不同"的事故形状（`dnn_config_from_name("opencl")` 以前会把 `opencl` 当 `cpu` 用而不报错）。
-  2. **支持与否问 OpenCV，不写死。** 启动时核对 `cv::dnn::getAvailableTargets(backend)` 里有没有那一对
-     (backend,target)。本机 OpenCV 5.1.0 的回答：`OPENCV → [CPU, OPENCL, OPENCL_FP16, OPENCL_BASE]`、
-     `VKCOM → []`、`CUDA → []`、`OPENVINO → []`。因此 `vulkan` 在这里直接拒绝并说出需要什么
-     （`-DWITH_VULKAN=ON`，或换一台有可用 Vulkan 设备的机器；5.1.0 的 `DNN_BACKEND_VKCOM` 自己带
-     `@deprecated` 标记），而以后编一个带 Vulkan 的 OpenCV 时**同一个 token 自动生效，代码不动**。
-     `dnn.backend` 不是 `Gallery::source_stamp` 的一部分，所以换后端不会白白重建 `gallery.idx`。
-  3. **被引擎忽略的 target 要说出来。** OpenCV 5.x 的图引擎忽略 backend/target：
-     `setPreferableBackend` 返回 `StsNotImplemented` 并打一行 `CV_LOG_WARNING`（头文件里那句
-     "Targets are not supported by the new graph engine for now"），然后照常往下跑 —— 实测过：5.1.0 上
-     `cuda` 只打一行警告就在 CPU 上继续，而且 CPU 与 OPENCL 的特征**逐位相同**。隔离 forward 的中位数
-     （EdgeFace-XS，40 次）：CPU 5.25 / OPENCL 5.19 / OPENCL_BASE 5.24 / OPENCL_FP16 5.23 /
-     VKCOM 5.24 ms，`OPENCL` 与 `OPENCL_BASE` 在 OpenCL 构建上也是同一速度（这层没有图编译器，一次
-     内核调用对应一个算子，所以别指望 ocl4dnn 的加速）。现在这种情况会打一行 `warning:` 说明版本与
-     原因，而不是无声地让你把一次 CPU 运行当 GPU 成绩。
-  4. **不静默降级。** 这个构建提供不了的 token 由 `dnn_config_from_name` 抛 `cv::Exception`
+     同一个文件里旧的那条 `if/else` switch 已删 —— 它比新词表少 `opencl*` 两项，正是"两处词表已经
+     不同"的事故形状（`dnn_config_from_name("opencl")` 以前会把 `opencl` 当 `cpu` 用而不报错）。
+  2. **支持与否问 OpenCV，不写死。** 启动时核对 `cv::dnn::getAvailableTargets(backend)` 里有没有那对
+     (backend,target)。本机 OpenCV 5.1.0 的回答（本轮亲手探的）：`OPENCV → [CPU, OPENCL, OPENCL_FP16]`
+     —— 5.x 的 `Target` 枚举里没有 `OPENCL_BASE` —— 而 `INFERENCE_ENGINE` / `VKCOM` / `CUDA` / `WEBNN`
+     / `TIMVX` / `CANN` 全是空。因此 `vulkan` 在这里直接拒绝并说出需要什么（`-DWITH_VULKAN=ON`，或换
+     一台有可用 Vulkan 设备的机器；5.1.0 的 `DNN_BACKEND_VKCOM` 自己带 `@deprecated` 标记），而以后编
+     一个带 Vulkan 的 OpenCV 时**同一个 token 自动生效，代码不动**。`dnn.backend` 不是
+     `Gallery::source_stamp` 的一部分，所以换后端不会白白重建 `gallery.idx`。
+  3. **被引擎忽略的 target 要说出来。** OpenCV 5.x 的图引擎忽略 backend/target：`setPreferableBackend`
+     返回 `StsNotImplemented` 并打一行 `CV_LOG_WARNING`（头文件里那句 "Targets are not supported by the
+     new graph engine for now"），然后照常往下跑 —— 加闸门**之前**实测：5.1.0 上 `cuda` 只打 OpenCV
+     自己那一行警告就在 CPU 上继续。重测（`FeatureExtractor::extract` 隔离、alice 单脸、20 次取中位数，
+     本机唯一的 OpenCV 5.1.0）：**CPU 6.21 / OPENCL 6.29 / OPENCL_FP16 5.95 ms**，三份特征**逐位相同**
+     （与 CPU 参考的余弦 `1.0000000`、同一个框 `73.1,19.2-95.2,39.6`、同一个 detector conf
+     `0.99816`）。现在这种情况会打一行 `warning:` 说明版本与原因，而不是无声地让你把一次 CPU 运行当
+     GPU 成绩。
+  4. **NPU 是一个设备，不是一个新概念。** `npu` = (`INFERENCE_ENGINE`, `DNN_TARGET_NPU`)：与 `openvino`
+     同一个 backend、只差设备（OpenVINO 2024+ 的 Intel NPU 插件）。`DNN_TARGET_NPU` 自 OpenCV **4.6**
+     起就在头文件里（4.6.0 / 4.10.0 / 4.11.0 / 4.13.0 都查过），所以 CI 的发行版 4.x 也编译得过；能不能
+     跑由 `getAvailableTargets` 在启动时回答 —— 本机没有 OpenVINO 插件，于是它现在报的是"需要
+     `-DWITH_OPENVINO=ON` 加上 NPU 设备与插件"。顺手修掉一个用不上的映射：`openvino` 原来指向 `MYRIAD`
+     （NCS2 那根 USB 棒，OpenVINO 2023 起已放弃），也就是这个 token 在没插棒的构建上永远不可用；现在它
+     指向 `CPU` —— 5.1.0 头文件里 INFERENCE_ENGINE 那一行写的就是 "supported targets: CPU, OPENCL,
+     OPENCL_FP16"（4.13 的同一行才加上 MYRIAD / HDDL / NPU）。**故意不做的 token**：`MYRIAD` / `HDDL` /
+     `FPGA`（遗留硬件，本机无从验证）、`CUDA_FP16`（同样没得测，且只是同一块 GPU 上的精度开关）、
+     `CPU_FP16`（4.10 才有，CI 的 4.6 连名字都不认识 —— 加它就得开版本分支）。要加就是词表里一行 +
+     `tests/backend_tokens.cpp` 里一条断言。
+  5. **不静默降级。** 这个构建提供不了的 token 由 `dnn_config_from_name` 抛 `cv::Exception`
      （`StsNotImplemented`）：identify 报成 stdout 上的 JSON + 退出码 3，serve / mcp / demo 报成
      `Fatal:` + 退出码 -1。选 `cv::Exception` 是刻意的 —— 这三处出口 catch 的都是它；换成
      `std::exception` 就等于要求 7 个外壳各自加一个 catch，漏一个的现场是 `terminate()`/SIGABRT
      （加闸门之前实测就是这个现场）。
 
-  新 ctest target `backend_tokens`（不需要权重，0.14 s）钉住：六项词表、每个 token 的 (backend,target)
-  映射（`opencl` 是 OPENCV backend 的 target，`vulkan` 是独立 backend）、"我们的支持判断必须与
+  新 ctest target `backend_tokens`（不需要权重，0.15 s；7 个 target 合计 0.96 s）钉住：七项词表、每个
+  token 的 (backend,target) 映射（`opencl` 是 OPENCV backend 的 target，`vulkan` 是独立 backend，
+  `openvino` 是 INFERENCE_ENGINE + CPU，`npu` 是 INFERENCE_ENGINE + NPU）、"我们的支持判断必须与
   `getAvailableTargets` 一致"、以及不可用必须抛。变异验证：`dnn_backend_supported` 写死成 `true` →
-  4 条失败；删掉那条能力闸门 → 1 条失败。ctest 从 6 个 target 到 **7 个**（0.95 s）；
-  `--dump-config` 的注释随之重生成（`config.example.yml` 与 dump 仍然逐字节相同）。
+  4 条失败；删掉那条能力闸门 → 1 条失败。ctest 从 6 个 target 到 **7 个**；`--dump-config` 的注释随之
+  重生成（`config.example.yml` 与 dump 仍然逐字节相同）。
+
+  顺带两条同类的"两处手抄迟早不一致"：`--help` 里的后端名单现在**由词表生成**（以前是手写的一行，
+  加一个 token 它就少一个 —— 实测过六项 vs 七项），而拒绝消息里那句"那就换一个"只列这个构建
+  **真能用**的（`dnn_supported_name_list()`）：把刚被拒的 `cuda`/`vulkan` 再推荐一遍是自相矛盾。
+  `tests/backend_tokens.cpp` 钉住后者 —— 推荐列表必须与支持判断**逐词**一致（不是子串：`opencl`
+  是 `opencl_fp16` 的前缀）。变异验证：把推荐列表改成抄全表 → 4 条失败。`src/app/config.hpp` 里
+  指向词表的注释也修了（写成 config.cpp 的六项，实际在 api.cpp 的七项）。
 
 - **中文 README：`README.zh-CN.md`。** 与英文版逐节对应（同样的表、同样的数字、同样的代码块；命令与路径
   不翻译），两份文件开头各一行语言切换。这是一条维护契约而不是一次性翻译：**任何一个实测数字现在是两处**，

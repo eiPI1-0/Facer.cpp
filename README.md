@@ -352,10 +352,12 @@ range. [docs/configuration.md](docs/configuration.md).
 - **No TLS and no reverse proxy inside the binary.** `serve` binds `127.0.0.1` by default; terminate
   TLS in front of it. `deploy/nginx` shows how.
 - **GPU backends are refused, not faked.** `dnn.backend` takes
-  `cpu | cuda | openvino | opencl | opencl_fp16 | vulkan`, and "does this OpenCV build have it" is
-  answered by `cv::dnn::getAvailableTargets()` rather than a hand-copied table — this project's OpenCV
-  has no Vulkan / CUDA / OpenVINO plugin, so those three stop the run naming the CMake flag a rebuild
-  would need (`-DWITH_VULKAN=ON`, …) instead of quietly running on CPU. What is **not** promised is
+  `cpu | cuda | openvino | npu | opencl | opencl_fp16 | vulkan` — a token is one `(backend, target)`
+  pair, so `openvino` and `npu` are the same engine on different devices — and "does this OpenCV build
+  have it" is answered by `cv::dnn::getAvailableTargets()` rather than a hand-copied table: this
+  project's OpenCV has no Vulkan / CUDA / OpenVINO plugin, so `cuda`, `openvino`, `npu` and `vulkan`
+  stop the run naming the CMake flag a rebuild would need (`-DWITH_VULKAN=ON`, …) instead of quietly
+  running on CPU. What is **not** promised is
   that an accepted token is faster: OpenCV 5.x's graph engine ignores backends and targets (measured:
   `opencl` returned bit-identical features and the same per-face cost as `cpu`), and the pipeline says
   so on stderr. CPU is the tested default; the `backend_tokens` ctest target pins the table, the

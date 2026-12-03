@@ -2,6 +2,7 @@
 #include <iostream>
 #include <string>
 
+#include "app/api.hpp"
 #include "cli/cli.hpp"
 #include "cli/demo.hpp"
 
@@ -14,12 +15,18 @@ void print_usage(const char* argv0) {
               << "  identify  --image <path> [options]   单帧无状态人脸识别，JSON 输出到 stdout\n"
               << "  enroll    --name <person> [--dry-run|--yes] <photo> ...  离线建库验证\n"
               << "  serve     [--host H] [--port P] [--workers N]   HTTP 服务端\n"
-              << "  demo      <source> [cpu|cuda|openvino|opencl|opencl_fp16|vulkan] ...   实时窗口演示（旧行为）\n"
+              << "  demo      <source> [backend] [batch|nobatch] ...   实时窗口演示（旧行为）\n"
               << "  mcp       [--transport stdio|http] [--port P]    MCP 工具（给 LLM 调用）\n"
               << "  token     --name <id> [--tokens-file <path>]     生成 bearer 凭据（只显示一次）\n"
               << "  compare   <img-a> <img-b>              两张图主脸的余弦相似度（1.0=同人）\n"
               << "  verify    <img> --name <person>        这张图是否是某个人（否 -> 退出码非 0）\n"
               << "  evaluate  <dataset-dir>              量出阈值的 FAR/FRR（1:1 与 1:N）后定 recognize.thresh\n"
+              // 后端名单从那张词表生成，不在文案里拄一份：这里拄一份就会在下一次加 token 时
+              // 说谎（曾经就是六项 vs 七项）。
+              << "\nBackends (demo's [backend], or --set dnn.backend=<name>): "
+              << facer::dnn_backend_name_list() << "\n"
+              << "          which of those this OpenCV build offers is checked at startup; an unavailable\n"
+              << "          one stops with the reason instead of running on CPU behind your back.\n"
               << "\nLegacy: '" << argv0 << " 0' is treated as '" << argv0 << " demo 0'.\n"
               << "Run '" << argv0 << " <command> --help' for command usage.\n"
               << "Run '" << argv0 << " identify --image <path> --dump-config' to dump effective config.\n";

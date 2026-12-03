@@ -29,12 +29,19 @@ struct DNNConfig {
 
     static DNNConfig cpu() { return {cv::dnn::DNN_BACKEND_OPENCV, cv::dnn::DNN_TARGET_CPU}; }
     static DNNConfig cuda() { return {cv::dnn::DNN_BACKEND_CUDA, cv::dnn::DNN_TARGET_CUDA}; }
-    static DNNConfig openvino() { return {cv::dnn::DNN_BACKEND_INFERENCE_ENGINE, cv::dnn::DNN_TARGET_MYRIAD}; }
-    // OpenCL 不是独立 backend：它是 OPENCV backend 的一个 target（ocl4dnn）。
+    // OpenVINO 的默认 target 是 CPU（见 api.cpp 词表里的注释：5.1.0 的头文件列 CPU/OPENCL/
+    // OPENCL_FP16，4.13 的同一行再加 MYRIAD/HDDL/NPU）。设备差异放在 token 里，不在这个预设里。
+    static DNNConfig openvino() { return {cv::dnn::DNN_BACKEND_INFERENCE_ENGINE, cv::dnn::DNN_TARGET_CPU}; }
+    // 同一 backend 的 Intel NPU（OpenVINO 2024+ 插件）。DNN_TARGET_NPU 自 OpenCV 4.6 起就存在，
+    // 所以 CI 的发行版 4.x 也能编译；能不能用由 getAvailableTargets 在启动时回答。
+    static DNNConfig npu() { return {cv::dnn::DNN_BACKEND_INFERENCE_ENGINE, cv::dnn::DNN_TARGET_NPU}; }
+    // OpenCL 不是独立 backend：它是 OPENCV backend 的一个 target，走 OpenCV 自己的 OpenCL 实现
+    //（4.x 经典引擎里每个 layer 的 OCL 变体）。CUDA 的 fp16 target（CUDA_FP16）存在但本仓库不
+    // 暴露：本机无 CUDA 可测。要加就是 api.cpp 里一行词表 + tests/backend_tokens.cpp 里一条断言。
     static DNNConfig opencl() { return {cv::dnn::DNN_BACKEND_OPENCV, cv::dnn::DNN_TARGET_OPENCL}; }
     static DNNConfig opencl_fp16() { return {cv::dnn::DNN_BACKEND_OPENCV, cv::dnn::DNN_TARGET_OPENCL_FP16}; }
     // 反过来，VKCOM 是独立 backend，只认 VULKAN 这一个 target。
-    // 这两个是**构建期**能力：getAvailableTargets(VKCOM) 在没带 --with-vulkan 的 OpenCV 上是空的，
+    // 这些都是**构建期**能力：getAvailableTargets(VKCOM) 在没带 --with-vulkan 的 OpenCV 上是空的，
     // 所以能不能用由 api.cpp 的 dnn_config_from_name() 在启动时查，而不是在这里假设。
     static DNNConfig vulkan() { return {cv::dnn::DNN_BACKEND_VKCOM, cv::dnn::DNN_TARGET_VULKAN}; }
 };
