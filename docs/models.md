@@ -15,19 +15,24 @@ nothing to load, so `main` prints `Loaded 0 person(s)`. Place the assets yoursel
 ```
 build/
 ├── models/
-│   ├── yunet_120x160.onnx        # detector
-│   └── mobilefacenet.onnx        # embedder
+│   ├── yunet_120x160.onnx            # detector
+│   └── edgeface_xs_gamma_06.onnx     # embedder (default)
 └── data/
     ├── <person_name>/*.jpg       # one folder per person, their photos
     └── ...
 ```
 
-The detector can be fetched automatically:
+Both of those files are fetched automatically, pinned and checksum-verified:
 
 ```sh
-./scripts/get_models.sh                    # → build/models/yunet_120x160.onnx, checksum-verified
+./scripts/get_models.sh                    # → the detector AND the default embedder
+./scripts/get_models.sh --check            # verify the digests on disk; no network, exit 1 on trouble
 ./scripts/get_models.sh --with-yunet-320   # + the 320x320 per-level export (see "Swapping models")
 ```
+
+MobileFaceNet (`mobilefacenet.onnx`) is **not** fetched: its redistribution terms were never
+established. It is still the fixed reference model of the augmentation harness
+(`--reference=`), so drop it in by hand when you want the ratio column.
 
 A model path that points at nothing, at an empty file (what a failed `curl -o` leaves behind),
 or at a Git LFS pointer is reported by the knob that names it — `Invalid config:
@@ -42,6 +47,24 @@ to the commit that shipped it:
 https://raw.githubusercontent.com/ShiqiYu/libfacedetection.train/1688402dbd9b9fc4a3a6793810f558b7407ff384/tasks/task1/onnx/yunet_120x160.onnx
 sha256 50ef07f702a31741ca46a4c0d947773b64143b9362780237bf0d427d6c79bab7   345478 bytes
 ```
+
+**Embedder (default)** — EdgeFace-XS at γ = 0.6: 112×112 input, **512-d** output, the ArcFace
+contract (mean 127.5 / std 127.5, i.e. the built-in `arcface()` preset — no knob changes needed).
+Pinned to the public release asset:
+
+```
+https://github.com/yakhyo/edgeface-onnx/releases/download/weights/edgeface_xs_gamma_06.onnx
+sha256 9206e2eb13a2761d7b5b76e13016d4b9acd3fa3535a9a09939f3adacd139a5ff   7277264 bytes
+```
+
+License, stated plainly rather than assumed: the repository that **hosts this file**
+(`yakhyo/edgeface-onnx`) carries an MIT license (`LICENSE`, 1080 B, verified). The repository that
+holds the **training code** (`yakhyo/edgeface`) has no license file, and the EdgeFace paper's model
+card attaches CC BY-NC-SA 4.0 to the weights, which the release page for this file does not repeat.
+Those three have not been reconciled for this specific export by anyone; if you ship commercially,
+resolve it with the author first. What is also not documented anywhere for this file: the training
+set, so "unseen subject" is the paper's benchmark claim (LFW-AC 99.39%), not something this repo
+re-verified.
 
 opencv_zoo's exports (`2023mar`, and `2026may` — the same weights re-exported with dynamic
 input dims, for OpenCV 5's ONNX Runtime engine) work as alternate detectors but are **not drop-in
@@ -227,10 +250,12 @@ come from: fused YuNet 160×120, three identities, 12 warps + original each, see
 
 Feeding the real contract is worth **+0.041** over feeding the wrong one, and it is what the model
 was trained with — but on this export it is *not* worth more than a well-fit scalar. MobileFaceNet
-on the same generator and same generator settings scores **+0.7642** (3-identity corpus): the
-remaining gap is the embedder, not the preprocessing. Do not expect per-channel mean/std to rescue
+on the same generator and same generator settings scores **+0.7715** (3-identity corpus; the default
+EdgeFace-XS scores **+0.7136** = 0.925× of it): the remaining gap is the embedder, not the
+preprocessing. Do not expect per-channel mean/std to rescue
 a weak model. Absolute margins do not travel between corpora — on a harder Commons-portrait corpus
-(23 identities / 66 photos) the same MobileFaceNet scores **+0.3363** — so the harness prints a
+(23 identities / 66 photos) the same MobileFaceNet scores **+0.3363** and EdgeFace-XS **+0.2835**
+(0.843×) — so the harness prints a
 reference margin measured in the same run on the same identities and the same warp draw
 (`--reference=`, default MobileFaceNet); read the ratio, not the absolute. Those ratios do travel:
 `edgeface_xs` 0.86× → 0.84× and a non-FR backbone 0.76× → 0.75× across the two corpora, while the
@@ -275,8 +300,9 @@ What moves numerically (same source, same photos, `-O3`, CPU):
 
 | | OpenCV 4.13.0 | OpenCV 5.1.0 |
 |---|---|---|
-| `compare` alice↔bob | **-0.028715** | **-0.027679** |
-| `identify` alice self-match | 1.0000 | 1.0000 (after the index rebuilds) |
+| `compare` alice↔bob — MobileFaceNet (the pre-v1.6 default) | **-0.028715** | **-0.027679** |
+| `compare` alice↔bob — EdgeFace-XS (the default now) | not re-measured here | **-0.189673** |
+| `identify` alice self-match (either embedder) | 1.0000 | 1.0000 (after the index rebuilds) |
 | embedder output for one identical blob | — | max abs diff **3.7e-6** against 4.13 |
 
 So every published number here is an OpenCV-4.13 number, and it drifts at the 1e-3 level on 5.x —
@@ -285,7 +311,7 @@ difference cannot explain a 1e-3 end-to-end shift; the plausible remainder is th
 (5.1's `imgcodecs` links `libjpeg.so.62` *and* `libjpeg.so.8`; the 4.13 build linked only the latter),
 which is **not nailed down** — the experiment that would nail it is a pixel diff of `imread` output
 across the two versions. What is nailed down: changing only the decode path *inside one build* (the
-same JPEG re-encoded losslessly by ffmpeg) moves self-match 1.0000 → 0.9988 and cross-person to
+same JPEG re-encoded losslessly by ffmpeg, MobileFaceNet) moves self-match 1.0000 → 0.9988 and cross-person to
 −0.0219, so 1e-3 is decoder-sensitive territory rather than a geometry or model problem.
 
 One correction that came out of the 5.1 run: the fused export's unreliable last level

@@ -24,7 +24,8 @@ Related: [evaluation.md](evaluation.md), [models.md](models.md), [architecture.m
 - Recognition scales linearly with the enrolled population (`O(N)` scan per face — a few
   microseconds per person at 512-d, so 10k people is still only tens of ms). The real ceiling
   at large N is **accuracy, not compute**: at the default threshold the 1:N false-accept rate
-  is 1.3% at 610 people and 3.0% at 1680, and the threshold that FAR=1e-3 would require (≈0.71)
+  is 1.3% at 610 people and 3.0% at 1680 (those two are LFW-with-MobileFaceNet numbers — the
+  shipped threshold was calibrated on them), and the threshold that FAR=1e-3 would require (≈0.71)
   already rejects 29% of genuine faces at that gallery size
   ([Choosing the recognition threshold](evaluation.md#choosing-the-recognition-threshold-measured-not-chosen)).
   A gallery of thousands needs a stronger embedder and/or a two-stage search (ANN candidate set,
@@ -32,7 +33,11 @@ Related: [evaluation.md](evaluation.md), [models.md](models.md), [architecture.m
 - The example gallery the docs and the screenshot use holds 2 identities with 1 photo each (the
   public-domain NASA portraits, enrolled as `alice` and `bob`) — useful as a regression signal,
   **not** an accuracy benchmark. Nothing in the repo is a labeled face dataset; the accuracy numbers
-  come from LFW via `./facer evaluate`, which needs the corpus downloaded separately and is run by hand.
+  come from LFW via `./facer evaluate`, which needs the corpus downloaded separately and is run by hand
+  (`http://vis-www.cs.umass.edu/lfw/lfw-deepfunneled.tgz` — that hostname does not resolve from the
+  machine this project is developed on, so the LFW numbers were measured once and are labelled as
+  such; any public corpus with ≥3 photos per person works, see
+  [Comparing embedders](evaluation.md#comparing-embedders-matched-far-not-a-fixed-threshold)).
 - The pinned **fused** YuNet export computes its last level unreliably under OpenCV 4.13:
   6 of its 1076 anchors (stride 64) come out buffer-state dependent — per Net instance, and
   stable for that instance — which is how `nan` scores and ghost boxes once reached clients.

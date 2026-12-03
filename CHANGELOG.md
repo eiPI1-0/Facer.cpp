@@ -8,6 +8,32 @@ than a strict versioning scheme.
 
 ### Changed
 
+- **默认嵌入模型换成 EdgeFace-XS（γ = 0.6）** —— `paths.embedder_model` 的默认值，`recognize.thresh`
+  **仍是 0.45**。换的理由不是"分数更高"，是可获取性与可再分发：这份导出是
+  [yakhyo/edgeface-onnx](https://github.com/yakhyo/edgeface-onnx/releases/download/weights/edgeface_xs_gamma_06.onnx)
+  的公开 release 资产，`scripts/get_models.sh` 因此把它和检测器一起下（固定 URL + sha256
+  `9206e2eb…139a5ff` + 7,277,264 字节；新增的 `--check` 只校验磁盘上的字节、不联网，缺文件或摘要
+  不符就 exit 1 —— 实测：本机两份 verified，把文件改名后 `--check` 报 missing 并返回 1），而一直当默认的
+  MobileFaceNet 从来没有确认可再分发 terms，脚本不再下它（它仍是 augmentation harness 的固定参考
+  `--reference=`）。契约不变（112×112、512-d、`arcface()` 预设的 127.5/127.5），所以**代码零改动**，
+  只有默认值 —— 但 `gallery.idx` 的戳含 embedder 的 sha256，换默认会让旧索引重建一次（有意，实测
+  `Loaded 23 person(s) … (rebuilt)`）。
+  许可写清而不是假设：托管这份文件的仓库带 MIT（`LICENSE` 1080 B，实测拉到）；训练代码仓库
+  `yakhyo/edgeface` 没有 LICENSE；EdgeFace 论文的 model card 给权重写的是 CC BY-NC-SA 4.0，而这份文件
+  的 release 页没重复那条。三方没人对齐过，商用前先问作者。
+  **阈值是配过的**，不是顺手留着：在同一留出划分、**1104 个冒充对**（比发布语料的尾长 5 倍）的
+  24 身份公开语料上，两个导出在 0.45 处实测 FAR1:1 与 FAR1:N 都是 0.0000、FRR1:N 都是 0.1875，各自
+  达到 FAR1:1 = 1e-2 的阈值是 0.3065 / 0.3085 —— 没有任何测量支持改这个数（改成一个证书不出来的数字
+  正是阈值变成迷信的方式）。换默认真正可见的后果有两个：每脸耗时 **3.10 → 5.94 ms**（1.9×，单独量
+  `FeatureExtractor::extract` 40 次中位；不要拿 HTTP 壳的 timing 当耗时，SHA-256 结果缓存会把第一次
+  请求的耗时回放给同一张图的后续请求）；发布语料里 `curie/04` 在 0.45 处现在匹配到**别人**
+  （`fleming` 0.5097），而它自己人的融合记录只有 0.4945。
+  随模型变的已发布锚点同批重测（OpenCV 5.1.0）：`compare alice↔bob` = **−0.189673**（MobileFaceNet：
+  5.1 上 −0.027679、4.13 上 −0.028715），`identify alice` 自匹配仍 1.0000，次名从 0.9803 掉到 0.2540；
+  窗口路径（`cv::VideoCapture` 解同一张 jpg）的分数 0.9990（MobileFaceNet 0.9988）。README 的 LFW 两行
+  明确标注为 MobileFaceNet 的测量：LFW 主机本机 DNS 不通，**新默认在这里没有 LFW 数字**，文档里明写
+  而不沿用旧数（见 `docs/evaluation.md` 的对比块）。
+
 - **嵌入模型的输入契约换成逐通道仿射，旋钮相应重命名（breaking）。** 契约类型是
   `facer::NetPreprocess`（`src/core/net_preprocess.hpp`）：`y[c] = (p[c] − mean_c) · inv_std_c`。
   旋钮 `embedder.range_min` / `embedder.range_max` 被

@@ -23,7 +23,7 @@ itself was wrong (bad path, unreadable image, invalid config).
 ```json
 {"status":"ok","source":"data/alice/meir.jpg","image_size":[960,1200],"detector_input":[160,120],
  "timing_ms":{"detect":1.9308,"embed":13.0508,"total":14.9817},
- "model":{"detector_model":"models/yunet_120x160.onnx","embedder_model":"models/mobilefacenet.onnx","gallery_size":2},
+ "model":{"detector_model":"models/yunet_120x160.onnx","embedder_model":"models/edgeface_xs_gamma_06.onnx","gallery_size":2},
  "faces":[{"index":0,"bbox":[432.3328,201.9943,147.1088,165.7957],"det_score":0.9999,"aligned":true,
            "matched":{"person_id":"alice","score":1.0000},
            "top_k":[{"person_id":"alice","score":1.0000}]}]}
@@ -34,7 +34,7 @@ That run is `./facer identify --image data/alice/meir.jpg --top-k 2` in a direct
 photo each (a scratch directory with `data/alice`, `data/bob` and a `models/` symlink works; extra
 gallery entries change `gallery_size` and the ranking). The self-match is therefore exactly 1.0000 and
 the numbers above are reproducible. `top_k` omits entries scoring
-below the request's `min_score` (default `0`), which is why the other gallery entry — `-0.029` here,
+below the request's `min_score` (default `0`), which is why the other gallery entry — `-0.190` here,
 an unrelated face — does not appear; timings are per-run and will differ on your machine.
 
 `bbox` and `landmarks` are in **original-image pixels**, not in the detector's 160×120
@@ -43,12 +43,13 @@ space — the letterbox mapping is inverted for you.
 ### compare / verify — the same check without a server
 
 ```sh
-./facer compare data/alice/meir.jpg data/bob/nelson.jpg   # {"cosine":-0.028715,...}
+./facer compare data/alice/meir.jpg data/bob/nelson.jpg   # {"cosine":-0.189673,...}
 ./facer verify  data/alice/meir.jpg --name alice           # {"verified":true,...}, exit 0
 ```
 
 Both use the same `Pipeline::embed_image` + cosine as MCP `compare_faces` and HTTP
-`/v1/compare`, so the interfaces cannot disagree about a face: measured `-0.028715` for the
+`/v1/compare`, so the interfaces cannot disagree about a face: measured `-0.189673` (EdgeFace-XS,
+the default; `-0.027679` with MobileFaceNet on OpenCV 5.1, `-0.028715` on 4.13) for the
 `alice`/`bob` pair on all three — CLI `compare`, MCP `compare_faces` (images, base64), and
 `/v1/compare`, which takes **two feature vectors** rather than images and was fed the `embedding`
 arrays `identify --include embedding` returns. `/v1/compare` recomputes the cosine from whatever
@@ -115,7 +116,7 @@ display.
 **What the window draws.** One line of text per box, plus one legend line:
 
 ```
-alice 0.9987          box = tracked face (thin orange box = carried by the tracker, no
+alice 0.9990          box = tracked face (thin orange box = carried by the tracker, no
 ? 0.3012                detection behind it this frame; its label is the last measured one)
 Inference time: <detect + embed> ms
 box number = best match cosine, match if >= 0.45  |  gallery 3
@@ -126,7 +127,7 @@ box number = best match cosine, match if >= 0.45  |  gallery 3
   decide on — `recognize_frame` goes through the same `Gallery::best_match`, and `best_match`
   fills the best score even when it *rejects* the match, which is why a `?` face still shows how
   close it was. Showing it instead of the detection confidence costs nothing: measured 0.05 ms for
-  all labels at 8 faces, against 4.47 ms to embed one face.
+  all labels at 8 faces, against 5.9 ms to embed one face (3.1 ms with MobileFaceNet).
 - The legend is not decoration. The identity score is a **max over the whole gallery**, so 0.60 in a
   3-person gallery and 0.60 in a 610-person gallery are not the same statement (the same 0.20 threshold
   means 99.7% false accepts at N=610 and ~1.3% at N=3). Written out next to the number is cheaper than
@@ -136,7 +137,9 @@ box number = best match cosine, match if >= 0.45  |  gallery 3
 - Numbers are only comparable **within one path**: for a file source the window decodes through
   `cv::VideoCapture` (FFmpeg) while `identify`/`compare` use `cv::imread`. On the docs' `meir.jpg`
   those decoders differ by mean 1.23 / max 97 per channel over 88% of pixels, and the same photo
-  self-matches 1.000000 through `imread` and 0.998732 through the window's path. Not a bug in either —
+  self-matches 1.000000 through `imread`, and the number the window composes for that same face is
+  0.9990 (its embedding against the enrolled record: 0.998992; with MobileFaceNet 0.998847). Not a bug
+  in either —
   do not chase a demo score that disagrees with `identify`.
  Model/data paths are relative to the working directory, so by default run the
 binary from `build/`; set `paths.root` (in a config file or with `--set`) to anchor them

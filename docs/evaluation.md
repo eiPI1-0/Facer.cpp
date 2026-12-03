@@ -16,7 +16,12 @@ gallery (1 − 0.99^609). That is arithmetic, not a prediction.
 
 Measured on LFW (deepfunneled) through the **production** path — YuNet detection, landmark
 alignment, MobileFaceNet, the same letterbox canvas, the same enrollment fusion — with
-photos held out of enrollment (`./facer evaluate <dataset>`):
+photos held out of enrollment (`./facer evaluate <dataset>`). **MobileFaceNet, not the current
+default**: these rows predate the 2026-12-03 default change, the umass LFW host does not resolve
+from the machine that made the change, and a cross-embedder table would silently mix two models
+(`--set paths.embedder_model=models/mobilefacenet.onnx` reproduces them; how to compare a
+different embedder to the same FAR is
+[Comparing embedders](#comparing-embedders-matched-far-not-a-fixed-threshold)):
 
 | thresh | 1:1 FAR | 1:1 FRR | 1:N FAR, N=610 | 1:N FAR, N=1680 | 1:N FRR, N=610 |
 |---|---|---|---|---|---|
@@ -94,6 +99,62 @@ prints `unreachable` for the 1e-3/1e-4/1e-5 rows here). A 0.955-vs-0.864 gap is 
 enough to say "re-threshold, then re-measure, before assuming the default is best", not enough
 to pick a model. Pick on LFW-scale data; use a corpus this size to catch a swap that broke
 something.
+
+**The same comparison on a corpus built for the question.** Because the shipped 23-person gallery
+cannot certify a tail, a second corpus was built for this one comparison, and both embedders are run
+on the *same* split of it. Source: the public-domain Commons pool the shipped `data/` came from (48
+identities, 870 candidate photos), filtered **symmetrically with respect to the two models being
+compared** — a photo enters only if both embedders find a face in it (258 of 870 qualify), and a photo
+stays only if it agrees with its identity's consensus, where that agreement score is the *average of
+both models'* cosine to the fused record (threshold 0.35). 24 identities survived with 3 photos each
+(72 photos; 155 photos and 21 identities dropped). A cross-identity duplicate scan — fused records of
+two different names scoring ≥ 0.45, the "same face, two labels" trap that would fake an impostor pair —
+found **0 pairs**. Split: 1 enrolled + 2 held out per identity → 24 gallery persons, 48 probes, **1104
+impostor pairs** (5× the shipped corpus), so 1:1 FAR resolves to 9.06e-4; the smallest certifiable 1:N
+FAR at n=24 is still only 2.15e-2.
+
+| measure (same split, geometry 160×120 / rf 6, OpenCV 5.1.0) | EdgeFace-XS (the default) | MobileFaceNet |
+|---|---|---|
+| genuine 1:1 mean | 0.6757 | **0.6872** |
+| impostor 1:1 mean | **0.0058** | 0.0192 |
+| max-other 1:N mean | 0.2408 | **0.2297** |
+| AUC (1:1) | 0.9985 | **0.9991** |
+| EER (1:1) | 0.0557 at t = 0.2486 | **0.0222 at t = 0.3008** |
+| measured FAR1:1 / FAR1:N at 0.45 | 0.0000 / 0.0000 | 0.0000 / 0.0000 |
+| FRR1:N at 0.45 | 0.1875 | 0.1875 |
+| FRR1:N at 0.40, and the FAR1:N there | **0.1250**, FAR1:N 0.0000 | 0.1042, FAR1:N 0.0625 |
+| t at FAR1:1 = 1e-2 → pass 1:N | 0.3065 (measured 0.00996) → 0.9375 | 0.3085 (0.00996) → **0.9583** |
+| t at FAR1:1 = 5e-3 → pass 1:N | 0.3530 (0.00272) → 0.9375 | 0.3495 (0.00453) → 0.9375 |
+
+What that says, plainly: **the 23-id table above does not survive a bigger impostor tail.** On the
+shipped gallery EdgeFace-XS leads (AUC 0.9921 vs 0.9791, impostor mean 0.0000 vs 0.0148); on a tail
+5× longer the two are within noise of each other — identical measured FAR and FRR at 0.45, one probe
+apart at a matched 1% FAR, AUC 0.0006 apart — and MobileFaceNet's EER is better. The honest reading of
+both runs together: **at production semantics these two exports are a wash on local data.** The case
+for making EdgeFace-XS the default is not "it measures better"; it is that its impostor tail is
+*lower in the mean* (0.0058 vs 0.0192, and 0 false accepts at 0.40 where MobileFaceNet takes 3 of 48),
+that a public release asset with a stated license is fetchable by `scripts/get_models.sh`, and that
+MobileFaceNet's redistribution terms were never established. The cost moves the other way and it is
+real: **5.94 ms vs 3.10 ms per face** (isolated `FeatureExtractor::extract`, median of 40).
+
+Two limits on the table, stated rather than hidden. First, filtering on *feature consensus* uses the
+two models being compared, so the corpus is biased toward photos both models handle; it is symmetric
+between them (no favoritism) but it is not an independent identity audit, and the labels are still
+Commons titles. Second, this is century-old portrait photography — a harder domain than LFW — so its
+**absolute** numbers are not comparable to the LFW table above and are not a quality claim; only the
+within-row comparison travels. The corpus builder is not in the repo (it is a `/tmp` harness like the
+others AGENTS lists), so treat these rows as the rationale for the default, reproducible in kind but
+not by a single command.
+
+`recognize.thresh` stays **0.45** under the new default, and that is a measurement, not inertia: on
+this corpus 0.45 sits well inside the 1% budget for *both* exports (their own 1% points are 0.3065 and
+0.3085), and at 0.45 the measured FAR is 0 for both at gallery 24 — so no threshold change is
+supported by any measurement here. On the 23-person gallery a threshold change would be **unmeasurable
+anyway**: 220 pairs certify nothing below 4.5e-3, and 0 gallery pairs sit above 0.45 for either model.
+One visible consequence of the swap *is* measurable there: at 0.45 the photo `curie/04` now matches a
+**different** person (`fleming`, 0.5097) while its own identity's fused feature scores 0.4945 — a false
+accept at the default threshold with 23 people in the gallery, worth knowing before someone reads a `?`
+as "no match".
 
 Every shell that holds a gallery estimates this at startup **from the gallery itself** — no
 dataset needed, because every cross-person pair inside it *is* an impostor pair:
@@ -177,9 +238,16 @@ one face):
 Detection is cheap relative to embedding, so raising it buys almost nothing:
 
 ```
-YuNet detect         0.93 ms/frame
-MobileFaceNet embed  4.47 ms/face     ← this dominates
+YuNet detect            0.93 ms/frame
+EdgeFace-XS embed       5.94 ms/face   ← this dominates (3.10 ms with MobileFaceNet,
+                                         4.47 ms for MobileFaceNet on the OpenCV 4.13 build)
 ```
+
+The embed cost is part of a model swap's price and it is not small: the current default is ~1.9× the
+previous one per face, which shows up in `timing_ms.embed` and therefore in every serving figure
+([serving.md](serving.md)). Measure it in isolation before quoting it — through the HTTP shells the
+SHA-256 result cache replays the first request's timings, so a repeated identical image reports the
+**cache**, not the model.
 
 Frames carried by prediction are **not** embedded: `FaceTracker` reports each track as
 `measured` or not, the app recognizes only measured ones, and the label persists on the

@@ -156,6 +156,40 @@ void check_auc_and_matched_far() {
     std::istringstream in(text);
     for (std::string line; std::getline(in, line); ) longest = std::max(longest, line.size());
     check(longest < 256, "no report line reaches the snprintf buffer (silent truncation)");
+
+    // 整份报告必须是可打印文本。曾经的实测 bug：fmt() 把 snprintf 写进一个 12 格的
+    // std::string 再整串送出，结尾 NUL 留在中间 —— 人眼看是空白，grep 说输出是二进制
+    // 文件，日志采集器读到的是断在列名之前的一行。
+    check(text.find('\0') == std::string::npos, "report contains no NUL (snprintf terminator)");
+    bool printable = true;
+    for (char ch : text) {
+        const unsigned char u = static_cast<unsigned char>(ch);
+        if (ch != '\n' && (u < 0x20 || u == 0x7f)) printable = false;
+    }
+    check(printable, "every report char is printable (no stray control bytes)");
+}
+
+// 扫描网格只有一个定义处。CLI 从前自己写了一遍（app 层 `t += 0.05`、CLI `i * 0.05`），
+// 改一边就静默漂移，报告与 CSV 成两套坐标；累加那一版连末点都不是 0.95。
+void check_sweep_grid_is_one_place() {
+    const auto ts = facer::sweep_thresholds();
+    check(ts.size() == 19, "19 scan points");
+    check(near(ts.front(), 0.05) && near(ts.back(), 0.95), "grid spans 0.05..0.95");
+    bool exact = true;
+    for (size_t i = 0; i < ts.size(); ++i) {
+        if (!near(ts[i], static_cast<double>(i + 1) * 0.05)) exact = false;
+    }
+    check(exact, "no accumulated drift: 0.95 is exactly 0.95");
+
+    // 省略 thresholds 的默认调用用的就是这个网格（报告、CSV 同一套坐标）
+    facer::EvalPerson a, b;
+    a.name = "A"; a.gallery = {dir(0.9)}; a.probe = {dir(0.8)};
+    b.name = "B"; b.gallery = {dir(-0.2)}; b.probe = {dir(-0.2)};
+    const auto rep = facer::evaluate_dataset({a, b});
+    check(rep.rows.size() == ts.size(), "default call scans exactly the shared grid");
+    bool same = rep.rows.size() == ts.size();
+    for (size_t i = 0; same && i < ts.size(); ++i) if (!near(rep.rows[i].thresh, ts[i])) same = false;
+    check(same, "report rows sit on sweep_thresholds(), not on a private grid");
 }
 
 // 1:N 的联合事件：本人分数够、但别人更高 —— 1:1 表里"正确接受"，1:N 表里必须记失败。
@@ -356,6 +390,7 @@ int main() {
     check_score_dist();
     std::printf("AUC / matched-FAR (the model comparison that does not use a threshold)\n");
     check_auc_and_matched_far();
+    check_sweep_grid_is_one_place();
     std::printf("1:N is a joint event\n");
     check_one_n_is_joint();
     std::printf("gallery fusion rule\n");

@@ -86,17 +86,21 @@ git clone https://github.com/eiPI1-0/Facer.cpp
 cd Facer.cpp && mkdir -p build && cd build && cmake .. && make
 
 # 3 — assets (gitignored: weights and photos are not redistributed here)
-cd .. && ./scripts/get_models.sh  # pinned YuNet detector, sha256-verified → build/models/
+cd .. && ./scripts/get_models.sh  # pinned detector + default embedder, sha256-verified → build/models/
 mkdir -p build/data/your_name     # one folder per person, any number of photos
-# ... drop a MobileFaceNet .onnx at build/models/mobilefacenet.onnx (contract: docs/models.md)
+# ... optional: MobileFaceNet at build/models/mobilefacenet.onnx (the A/B harness reference)
 
 # 4 — run
 cd build && ./facer identify --image data/your_name/*.jpg
 ```
 
-The detector is fetched for you. The **embedder and your photo set are not** — this repository
-does not redistribute weights or faces. The embedder contract (112×112 input, 512-d output,
-ArcFace-style alignment) and where a model swap silently changes results: [docs/models.md](docs/models.md).
+Both pinned weights (detector + the default EdgeFace-XS embedder) are fetched for you,
+checksum-verified, from the URLs pinned in `scripts/get_models.sh`. **Your photo set is not** — this
+repository does not redistribute faces, and it does not vouch for the license of every model it can
+run (the default embedder's license picture is written out in [docs/models.md](docs/models.md); it is
+why `get_models.sh` fetches that one and not MobileFaceNet). The embedder contract (112×112 input,
+512-d output, ArcFace-style alignment) and where a model swap silently changes results:
+[docs/models.md](docs/models.md).
 A missing, zero-byte or Git-LFS-pointer weight is caught before the ONNX importer runs, with a
 pasteable hint about the working directory.
 
@@ -129,7 +133,7 @@ prints its full flag list.
 $ ./facer identify --image data/alice/meir.jpg
 {"status":"ok","source":"data/alice/meir.jpg","image_size":[960,1200],"detector_input":[160,120],
  "timing_ms":{"detect":2.10,"embed":11.98,"total":14.08},
- "model":{"detector_model":"models/yunet_120x160.onnx","embedder_model":"models/mobilefacenet.onnx",
+ "model":{"detector_model":"models/yunet_120x160.onnx","embedder_model":"models/edgeface_xs_gamma_06.onnx",
           "gallery_size":2},
  "faces":[{"index":0,"bbox":[432.3,202.0,147.1,165.8],"det_score":0.9999,"aligned":true,
            "matched":{"person_id":"alice","score":1.0},
@@ -192,7 +196,7 @@ Only photos containing a usable face are copied, an existing file is never clobb
 ## How it works
 
 ```
-camera / file ─▶ YuNet detector ─▶ 5-point similarity alignment ─▶ MobileFaceNet ─▶ 512-d
+camera / file ─▶ YuNet detector ─▶ 5-point similarity alignment ─▶ EdgeFace-XS ─▶ 512-d
                   (160×120)            (onto the ArcFace 112×112 template)          embedding
                                             │
               FaceTracker: two-gate association, stable ids, gap filling (predicted, never embedded)
@@ -220,7 +224,8 @@ wrong.
   edge: adjacent-frame IoU between the whole-face box and the visible-part box measures **0.37**.
   With a 0.45 IoU-only gate one face became two permanent tracks. The centre-displacement gate is
   load-bearing, and a third `dedup()` pass makes "≤1 track per face" a hard property.
-- **Detection is cheap; embedding is not.** 0.93 ms vs 4.47 ms per face. So detection runs every
+- **Detection is cheap; embedding is not.** 0.93 ms vs 5.9 ms per face (3.1 ms with MobileFaceNet).
+  So detection runs every
   frame (`detect_every: 1`) and "optimizing" it away buys almost nothing while the box error grows
   from ~6 px to ~18 px.
 - **Predicted boxes are drawn but never recognized.** `TrackView::measured` is a contract: the
@@ -245,7 +250,7 @@ on 5.1.0 lands ~1e-3 away on the scores ([why](docs/models.md#which-opencv-versi
 | pipeline cost | measured |
 |---|---|
 | detect (YuNet, 160×120) | **0.93 ms** |
-| embed, per face | **4.47 ms** |
+| embed, per face | **5.94 ms** EdgeFace-XS (3.10 ms MobileFaceNet, 4.47 ms on the 4.13 build) |
 | letterbox onto 960×720 | 0.27 ms |
 
 | HTTP service (one 1.3 MB JPEG, fresh connection per request) | measured |
@@ -254,10 +259,22 @@ on 5.1.0 lands ~1e-3 away on the scores ([why](docs/models.md#which-opencv-versi
 | 8 workers | p50 100 ms, ≈193 req/s — past here the CPU is the wall |
 | identical requests, SHA-256 result cache on | 205 → **1347 req/s** |
 
-| recognition quality (LFW deepfunneled, held-out photos, production path) | measured |
+| recognition quality (LFW deepfunneled, held-out photos, production path, **MobileFaceNet** — see the note under the table) | measured |
 |---|---|
 | false accepts at `recognize.thresh: 0.45` | **1.3%** against 610 people, **3.0%** against 1680 |
 | the same at the old default `0.20` | **99.7%** against 610 people, 100% against 1680 |
+
+Those two LFW rows were measured with the **previous** default embedder (MobileFaceNet, OpenCV 4.13).
+They are kept because they are the reason `recognize.thresh` is 0.45 rather than 0.20 — not because
+they describe the current default. The LFW host does not resolve from the machine these docs were last
+refreshed on, so the current default has **no LFW number here**; what *is* measured for it is the
+AUC / matched-FAR pairing against MobileFaceNet on a 24-identity, 1104-impostor-pair public-domain
+corpus ([evaluation.md → Comparing embedders](docs/evaluation.md#comparing-embedders-matched-far-not-a-fixed-threshold)):
+the two are a wash at 0.45 (measured FAR 0 for both, FRR identical) and one probe apart at a matched 1%
+FAR, while the current default's impostor tail is lower in the mean (0.0058 vs 0.0192) and costs 1.9×
+more per face (5.94 vs 3.10 ms). That is also why 0.45 was **not** re-tuned: no measurement on this
+machine separates the two exports at any threshold, and inventing a number for a tail you cannot
+certify is how a threshold becomes a superstition.
 | 1:1 EER | threshold ≈ 0.18, rate ≈ 4.1% |
 
 | build & checks | measured |

@@ -543,19 +543,23 @@ bool validate_config(const PipelineConfig& cfg, std::string& err,
                            ") do not match the default YuNet 120x160 model; "
                            "PriorBox::decode assumes that layout");
     }
-    if (emb_name == "mobilefacenet.onnx" &&
+    // 已知按 ArcFace 契约（112x112、(p-127.5)/127.5、RGB）训练的两个导出。换默认 embedder
+    // 时把文件名加进这张表，不要复制上面的 if —— 复制过一次，两条警告就差点各说一套。
+    const bool arcface_contract_known =
+        emb_name == "edgeface_xs_gamma_06.onnx" || emb_name == "mobilefacenet.onnx";
+    if (arcface_contract_known &&
         (cfg.embedder_input_w != 112 || cfg.embedder_input_h != 112)) {
-        warnings.push_back("embedder.input_w/input_h do not match the default MobileFaceNet "
-                           "112x112 model; align_face() targets the same 112x112 template");
+        warnings.push_back("embedder.input_w/input_h do not match the 112x112 model " + emb_name +
+                           "; align_face() targets the same 112x112 template");
     }
-    if (emb_name == "mobilefacenet.onnx" &&
+    if (arcface_contract_known &&
         (cfg.embedder_mean_r != 127.5f || cfg.embedder_mean_g != 127.5f ||
          cfg.embedder_mean_b != 127.5f || cfg.embedder_std_r != 127.5f ||
          cfg.embedder_std_g != 127.5f || cfg.embedder_std_b != 127.5f ||
          cfg.embedder_swap_rb != 1)) {
         warnings.push_back("embedder.mean_*/std_*/swap_rb are not the (p-127.5)/127.5 RGB "
-                           "convention the MobileFaceNet export was trained on; wrong values "
-                           "degrade every score with no error (self-match stays 1.0000)");
+                           "convention " + emb_name + " was trained on; wrong values degrade "
+                           "every score with no error (self-match stays 1.0000)");
     }
     if (cfg.detect_every > 1) {
         warnings.push_back("tracker.detect_every > 1 trades ~0.75 ms/frame for box lag "

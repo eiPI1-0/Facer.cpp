@@ -20,7 +20,17 @@ struct PipelineConfig {
     // asset_root 为空表示"未指定"，由调用方给默认值（无配置文件时就是 "."）。
     std::string asset_root;
     std::string detector_model = "./models/yunet_120x160.onnx";
-    std::string embedder_model = "./models/mobilefacenet.onnx";
+    // 默认 embedder。edgeface_xs_gamma_06.onnx 是公开下载（yakhyo/edgeface-onnx，MIT；
+    // EdgeFace, TBIOM 2024），scripts/get_models.sh 按 sha256 拉它。与 MobileFaceNet 同一
+    // 输入契约（112x112、mean/std 127.5、swap_rb=1），所以换模型不需要动 embedder.mean_*/std_*。
+    // 换默认值的理由不是"它分数更高"。测量上的事实（同一几何、OpenCV 5.1，见
+    // docs/evaluation.md#comparing-embedders-matched-far-not-a-fixed-threshold）：发布语料（23 人、220 对）
+    // 上它更好（AUC 0.9921 vs 0.9791，冒充对均值 0.0000 vs 0.0148）；在尾长 5 倍的 24 人语料
+    // （1104 对）上两者打平（0.45 处 FAR 都是 0、FRR1:N 都是 0.1875，AUC 差 0.0006），但它的冒充
+    // 分布明显更紧（均值 0.0058 vs 0.0192，最大对 0.3721 vs 0.4249）。真正的决定性理由是可得性：
+    // 它是带许可的公开 release 资产，脚本能按 sha256 固定下来，MobileFaceNet 从来没确认可再分发。
+    // 代价也要写在这：每脸耗时 3.10 → 5.94 ms（单独量 FeatureExtractor::extract，40 次中位）。
+    std::string embedder_model = "./models/edgeface_xs_gamma_06.onnx";
     std::string data_dir       = "./data/";
     // 注册索引的落盘位置。空串 = 不持久化（每次启动重新注册）。
     // 之所以要它：注册要跑 detect+embed，每个 worker 各算一遍会拖慢启动；有了索引，
@@ -38,7 +48,7 @@ struct PipelineConfig {
 
     // 模型契约：改错不会崩，只会输出垃圾。只应在换模型文件时一同修改。
     int detector_input_w = 160, detector_input_h = 120;   // YuNet + PriorBox::decode 的先验框布局
-    int embedder_input_w = 112, embedder_input_h = 112;   // ArcFace 对齐模板 / MobileFaceNet 输入
+    int embedder_input_w = 112, embedder_input_h = 112;   // ArcFace 对齐模板 = 两个已知 embedder 的输入
 
     // 嵌入模型的输入契约（与权重同等级别）：y[c] = (p[c] - mean_c) / std_c，p 是 0..255 的
     // 像素，mean/std 按**模型看到的通道序**写（默认 swap_rb=1，所以是 r,g,b；把 swap_rb 设成
@@ -72,6 +82,15 @@ struct PipelineConfig {
     // 误接受率随库增长：单对比 FAR@0.20 = 1.26%，而在 610 人库里 1:N 误接受率是
     // 99.7%，在 1680 人库里是 100%。0.45 是"FRR 开始陡峭上升之前能拿到的最大安全
     // 边际"：610 人库的 FAR_1N 从 0.997 降到 0.013，代价是 FRR_1N 从 1.7% 升到 2.6%。
+    //
+    // 换 embedder 时这个值要不要跟着换？配对过的（docs/evaluation.md 的对比块）：在同一份
+    // 公有领域留出语料（24 人、1104 冒充对）上按**同一个实测 FAR1:1** 读两个模型的阈值，两者
+    // 几乎重合（FAR1:1=5e-3 时 MobileFaceNet 0.3495 / EdgeFace 0.3530；1e-2 时 0.3085 / 0.3065，
+    // 后者与两分布的 99 分位 0.3085 / 0.3062 对得上），而 0.45 对两者都在观测尾巴之外
+    // （该语料最大冒充对 0.4249 / 0.3721），@0.45 的 FRR1:N 也相同（0.1875）。
+    // 所以换 embedder 不换阈值。想调低它需要一条比这更长的尾巴：1104 个冒充对只能证到
+    // 9e-4，而 0.45 当初是定在 LFW 的 1.9e-5 上（1:1），差三个数量级 —— 那要用 600+ 身份的
+    // 数据集跑 `./facer evaluate --matched-far=...`，不要凭手感挪。
     float recogn_thresh = 0.45f;
     // 启动自检的告警线：库内自校对估出的 1:N 误接受率 >= 此值时 WARNING。
     // 它是报告阈值，不是安全阈值：决定的是什么时候开口，不是谁能进门

@@ -240,7 +240,7 @@ The CMake target is named `main`; the Dockerfile and the systemd unit install it
 
 ```
 detect                    0.93 ms
-embed per face            4.47 ms
+embed per face            5.94 ms  (EdgeFace-XS; 3.10 ms with MobileFaceNet)
 letterbox onto 960×720    0.27 ms   (a plain stretch-resize was 0.21 ms)
 ```
 

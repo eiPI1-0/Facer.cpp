@@ -123,12 +123,15 @@ struct EvalReport {
     // 两者对不上就说明存在独立性之外的因素（例如 LFW 里同名不同人/同一人不同名）。
     double thresh_for_far(double target_far, size_t gallery_n) const;
 
-    // 报告默认扫描的匹配-FAR 目标：与"threshold for a target FAR"那一节同一组点，
-    // 免得两份表用两套坐标、读的人对不上号。
+    // 报告默认扫描的匹配-FAR 目标：与"threshold for a target FAR"那一节同一组点（同一个
+    // to_text 里两份表共用传入的目标），免得读的人对不上号。
     static constexpr double kMatchedFarTargets[4] = {1e-2, 1e-3, 1e-4, 1e-5};
 
     // 人读表格（含模型阈值建议列）。gallery_n 用于表头与 1:N 实测列的语义说明。
     std::string to_text(size_t gallery_n) const;
+    // 同一张表，换一组 FAR 目标（`evaluate --matched-far=1e-2,5e-3,1e-3`）。跨模型配阈值必须
+    // 在**同一个实测 p** 上比，而默认那组点在小语料上常常只有最高一档可测。
+    std::string to_text(size_t gallery_n, const std::vector<double>& far_targets) const;
     // 机器读（运维拿去选点）。
     std::string to_csv(size_t gallery_n) const;
 };
@@ -149,7 +152,12 @@ double pair_rate_for_one_n_far(double target_far, size_t comparisons);
 // 主入口：特征 -> 报告。gallery 侧融合 = 均值再归一化（与 CosSimilarity::feature_fusion
 // 同一条规则），点积即相似度 —— 与生产一致：identify 走 CosSimilarity（库侧已
 // unit-norm），compare 走显式双归一化 cosine。
-// thresholds 为空时用内置扫描点（0.05 起、步长 0.05）。
+// 报告的默认扫描网格（0.05..0.95，步长 0.05）。它曾在两处各写一遍：这里用
+// `t += 0.05`（累加会漂，末点 0.95000000000000004），CLI 用 `i * 0.05`（不漂）。改一边
+// 另一边就静默漂移，报告与 CSV 成两套坐标 —— 所以只在这里定义，用乘法。
+std::vector<double> sweep_thresholds();
+
+// thresholds 为空时用内置扫描点（sweep_thresholds()）。
 EvalReport evaluate_dataset(const std::vector<EvalPerson>& people,
                             const std::vector<double>& thresholds = {});
 

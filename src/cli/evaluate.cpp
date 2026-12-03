@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,10 @@ void print_evaluate_usage() {
         "  --seed N            seed for the --limit sample (default 12345)\n"
         "  --workers N         pipelines in parallel (default 4)\n"
         "  --csv <path>        also write the threshold table as CSV\n"
+        "  --matched-far r1,r2  override the FAR targets of the matched-FAR rows\n"
+        "                      (default 1e-2,1e-3,1e-4,1e-5). Comparing two models means\n"
+        "                      reading both at the SAME measured per-pair FAR, so pick the\n"
+        "                      rates your sample can actually resolve (1 pair = 1/n).\n"
         "  --config/--set      normal config plumbing (models, detector input, ...)\n"
         "\n"
         "Reports FAR/FRR for BOTH matcher semantics: 1:1 (= /v1/compare, one comparison)\n"
@@ -74,6 +79,7 @@ int cmd_evaluate(int argc, char* argv[]) {
     int workers = 4;
     unsigned seed = 12345;
     std::string dataset, csv_path;
+    std::vector<double> far_targets;   // 空 = 用报告默认的那组 FAR 目标
     ConfigArgs cfg_args;
     bool show_help = false;
 
@@ -112,6 +118,29 @@ int cmd_evaluate(int argc, char* argv[]) {
             int s = 0;
             if (!take_int("--seed", &s)) return -1;
             seed = static_cast<unsigned>(s < 0 ? 0 : s);
+        } else if (arg == "--matched-far" || arg.rfind("--matched-far=", 0) == 0) {
+            // 逗号分隔的误接受率目标。跨模型配阈值必须在**同一个实测 p** 上比：默认那组
+            // 点(1e-2..1e-5)在百对量级的语料上常常只有第一档可测，配对就要插点。
+            std::string v = (arg == "--matched-far") ? ((i + 1 < argc) ? argv[++i] : std::string())
+                                                     : arg.substr(14);
+            std::istringstream in(v);
+            std::string tok;
+            while (std::getline(in, tok, ',')) {
+                if (tok.empty()) continue;
+                const char* b = tok.c_str();
+                const char* e = b + tok.size();
+                double x = 0.0;
+                const auto res = std::from_chars(b, e, x);
+                if (res.ec != std::errc() || res.ptr != e || !(x > 0.0 && x <= 1.0)) {
+                    std::cerr << "--matched-far needs comma-separated rates in (0,1], got: " << v << std::endl;
+                    return -1;
+                }
+                far_targets.push_back(x);
+            }
+            if (far_targets.empty()) {
+                std::cerr << "--matched-far needs at least one rate, e.g. --matched-far=0.01,0.005,0.001" << std::endl;
+                return -1;
+            }
         } else if (arg == "--csv" || arg.rfind("--csv=", 0) == 0) {
             csv_path = (arg == "--csv") ? ((i + 1 < argc) ? argv[++i] : std::string())
                                         : arg.substr(6);
@@ -271,8 +300,7 @@ int cmd_evaluate(int argc, char* argv[]) {
     // float 0.45 转 double 是 0.449999988，与扫描点的 0.45 不是同一个数：不吸附就会在表
     // 里并排出现两行同义阈值（CSV 里一行印成 0.44999999），读表的人会以为那是两个不同的
     // 测量。吸附只在本就落在网格上时发生；0.375 这种默认值仍原样进表。
-    std::vector<double> ts;
-    for (int i = 1; i <= 19; ++i) ts.push_back(i * 0.05);   // 累加会漂，乘法不漂
+    std::vector<double> ts = facer::sweep_thresholds();   // 网格只在 evaluation.cpp 定义一处
     const double t_grid = std::round(static_cast<double>(cfg.recogn_thresh) * 20.0) / 20.0;
     ts.push_back(std::fabs(t_grid - cfg.recogn_thresh) < 1e-4 ? t_grid
                                                               : static_cast<double>(cfg.recogn_thresh));
@@ -280,7 +308,8 @@ int cmd_evaluate(int argc, char* argv[]) {
     ts.erase(std::unique(ts.begin(), ts.end()), ts.end());
 
     const facer::EvalReport rep = facer::evaluate_dataset(people, ts);
-    std::cout << rep.to_text(rep.persons);
+    std::cout << (far_targets.empty() ? rep.to_text(rep.persons)
+                                      : rep.to_text(rep.persons, far_targets));
     std::cout << "\ncurrent default recognize.thresh = "
               << facer::format_float(cfg.recogn_thresh, 4) << "\n";
     for (const auto& r : rep.rows) {

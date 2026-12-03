@@ -220,10 +220,7 @@ EvalReport evaluate_dataset(const std::vector<EvalPerson>& people,
 
     rep.auc11 = rep.genuine11.auc(rep.impostor11);
 
-    std::vector<double> ts = thresholds;
-    if (ts.empty()) {
-        for (double t = 0.05; t < 1.0; t += 0.05) ts.push_back(t);
-    }
+    std::vector<double> ts = thresholds.empty() ? sweep_thresholds() : thresholds;
     for (double t : ts) {
         EvalRow r;
         r.thresh = t;
@@ -242,7 +239,20 @@ EvalReport evaluate_dataset(const std::vector<EvalPerson>& people,
     return rep;
 }
 
+// 默认那组 FAR 目标（1e-2..1e-5）够"我的库能不能用这个阈值"这类问题；跨模型**配对**
+// 阈值时要按同一个实测 p 比，而小型语料上往往只有 1e-2 一档可测，所以中间要点可以换。
+std::vector<double> sweep_thresholds() {
+    std::vector<double> ts;
+    ts.reserve(19);
+    for (int i = 1; i <= 19; ++i) ts.push_back(i * 0.05);   // 累加会漂，乘法不漂
+    return ts;
+}
+
 std::string EvalReport::to_text(size_t gallery_n) const {
+    return to_text(gallery_n, std::vector<double>(kMatchedFarTargets, kMatchedFarTargets + 4));
+}
+
+std::string EvalReport::to_text(size_t gallery_n, const std::vector<double>& far_targets) const {
     std::ostringstream o;
     o << "identities=" << persons << "  gallery_photos=" << gallery_photos
       << "  probe_photos=" << probe_photos << "  gallery_size(1:N)=" << gallery_n << "\n";
@@ -284,8 +294,7 @@ std::string EvalReport::to_text(size_t gallery_n) const {
                   "target FAR1:1   thresh   measured FAR1:1    pass 1:1    pass 1:N   indep FAR1:N(n=%zu)\n",
                   gallery_n);
     o << buf;
-    const std::vector<double> targets(kMatchedFarTargets, kMatchedFarTargets + 4);
-    for (const auto& m : matched_far(targets)) {
+    for (const auto& m : matched_far(far_targets)) {
         if (!m.reachable) {
             std::snprintf(buf, sizeof buf, "%13.1e   unreachable%12s%12s%12s%12s%16s\n",
                           m.target_far, "", "", "", "", "");
@@ -329,11 +338,16 @@ std::string EvalReport::to_text(size_t gallery_n) const {
     // 宁可写 unreachable，也不要给一个看起来精确到 1e-4 的数。
     auto fmt = [this](double t) {
         if (t > 1.0 || impostor11.tail(t) == 0.0) return std::string("unreachable ");
-        std::string s(12, ' ');
-        std::snprintf(&s[0], s.size(), "%.4f", t);
+        // snprintf 的返回值是"写了几格"，不是"缓冲区多大"。按缓冲区长度取字符串会把结尾
+        // 那个 NUL 一起送进报告：人眼看是空白，grep 说输出是二进制文件，日志采集器只会
+        // 看到一行断在列名之前。取返回值，再补齐到与 "unreachable " 同宽。
+        char b[16];
+        const int n = std::snprintf(b, sizeof b, "%.4f", t);
+        std::string s(b, n > 0 ? static_cast<size_t>(n) : 0);
+        s.resize(12, ' ');
         return s;
     };
-    for (double far : {1e-2, 1e-3, 1e-4, 1e-5}) {
+    for (const double far : far_targets) {
         o << "  FAR=" << std::scientific << far << std::defaultfloat
           << "  1:1 t=" << fmt(impostor11.quantile(far))
           << "  1:N(n=" << gallery_n << ") t=" << fmt(thresh_for_far(far, gallery_n));

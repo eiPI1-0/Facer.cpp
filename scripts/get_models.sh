@@ -1,16 +1,17 @@
 #!/bin/sh
 # Fetch model weights into build/models/ (gitignored).
 #
-#   ./scripts/get_models.sh [models_dir] [--with-yunet-320]
+#   ./scripts/get_models.sh [models_dir] [--with-yunet-320] [--check]
 #
-# By default: the 160x120 YuNet export this project is built and measured against.
+# By default: the 160x120 YuNet detector export and the default embedder
+# (edgeface_xs_gamma_06.onnx) — the two files this project is built and measured against.
 # --with-yunet-320 additionally fetches opencv_zoo's 320x320 export (per-level head; the
 # code recognizes it from the model's own layer names). It is not the default because it
 # is not a free upgrade — see README.md, "Swapping models".
 #
-# The embedder (models/mobilefacenet.onnx) and the registration photos (data/) are
-# NOT downloaded here: the weights are not redistributed by this repository. Place
-# them yourself — see README.md, "Assets you must supply".
+# Both fetched files are public downloads pinned to a checksum: nothing is redistributed
+# by this repository, the script only ever pulls the pinned asset and verifies its digest.
+# The registration photos (data/) are never fetched — see README.md, "Assets you must supply".
 set -eu
 
 # Pinned to the upstream commit that shipped this file. The path no longer exists on
@@ -18,6 +19,17 @@ set -eu
 YUNET_160_URL="https://raw.githubusercontent.com/ShiqiYu/libfacedetection.train/1688402dbd9b9fc4a3a6793810f558b7407ff384/tasks/task1/onnx/yunet_120x160.onnx"
 YUNET_160_SHA256="50ef07f702a31741ca46a4c0d947773b64143b9362780237bf0d427d6c79bab7"
 YUNET_160_BYTES=345478
+
+# Default embedder. Public release asset of yakhyo/edgeface-onnx (MIT; the export of
+# "EdgeFace: Efficient Face Recognition Model for Edge Devices", TBIOM 2024). Pinned to the
+# release tag rather than a branch, and checked by digest: an asset can be re-uploaded under
+# the same name, and a silently different embedder means every enrolled feature and every
+# published threshold is wrong while every command still succeeds.
+# 112x112 in, 512-d out, ArcFace input contract (mean/std 127.5, swap_rb=1) — the default
+# contract, so switching to it needs no preprocessing knobs.
+EMBEDDER_URL="https://github.com/yakhyo/edgeface-onnx/releases/download/weights/edgeface_xs_gamma_06.onnx"
+EMBEDDER_SHA256="9206e2eb13a2761d7b5b76e13016d4b9acd3fa3535a9a09939f3adacd139a5ff"
+EMBEDDER_BYTES=7277264
 
 # Also pinned to the commit that shipped it ("update yunet to v2", 2023-06-06).
 # Git-LFS hosted upstream: go through github.com/<repo>/raw/<commit>/<path>, which serves
@@ -27,17 +39,22 @@ YUNET_320_SHA256="8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552f
 YUNET_320_BYTES=232589
 
 usage() {
-    echo "usage: $0 [models_dir] [--with-yunet-320]"
+    echo "usage: $0 [models_dir] [--with-yunet-320] [--check]"
     echo "  models_dir        where to write (default: build/models)"
     echo "  --with-yunet-320  also fetch the 320x320 per-level YuNet export"
+    echo "  --check           verify what is already on disk against the pinned digests;"
+    echo "                    touches no network, creates no directory, exit 1 on any"
+    echo "                    missing file or digest mismatch"
 }
 
 MODELS_DIR=build/models
 WITH_320=0
+CHECK_ONLY=0
 for arg in "$@"; do
     case "$arg" in
         -h|--help) usage; exit 0 ;;
         --with-yunet-320) WITH_320=1 ;;
+        --check) CHECK_ONLY=1 ;;
         *) MODELS_DIR=$arg ;;
     esac
 done
@@ -81,9 +98,46 @@ fetch() {
     echo "ok: $dest"
 }
 
+# Digest check only (--check): the point is to answer "are these the bytes the project was
+# measured against?" without a network round trip — the same question CI and a docs refresh ask.
+verify() {
+    dest="$MODELS_DIR/$1"
+    want=$2
+    if [ ! -f "$dest" ]; then
+        echo "missing: $dest" >&2
+        BAD=1
+        return 0
+    fi
+    got=$(sha256 "$dest")
+    if [ "$got" != "$want" ]; then
+        echo "checksum mismatch: $dest" >&2
+        echo "  got  $got" >&2
+        echo "  want $want" >&2
+        BAD=1
+        return 0
+    fi
+    echo "verified: $dest ($(wc -c <"$dest") bytes)"
+}
+
+if [ "$CHECK_ONLY" = "1" ]; then
+    BAD=0
+    verify yunet_120x160.onnx "$YUNET_160_SHA256"
+    verify edgeface_xs_gamma_06.onnx "$EMBEDDER_SHA256"
+    if [ "$WITH_320" = "1" ]; then
+        verify face_detection_yunet_2023mar.onnx "$YUNET_320_SHA256"
+    fi
+    if [ "$BAD" = "1" ]; then
+        echo "--check: not all pinned files are present and verified" >&2
+        exit 1
+    fi
+    echo "--check: all pinned files verified (no network used)"
+    exit 0
+fi
+
 mkdir -p "$MODELS_DIR"
 
 fetch yunet_120x160.onnx "$YUNET_160_URL" "$YUNET_160_SHA256" "$YUNET_160_BYTES"
+fetch edgeface_xs_gamma_06.onnx "$EMBEDDER_URL" "$EMBEDDER_SHA256" "$EMBEDDER_BYTES"
 
 if [ "$WITH_320" = 1 ]; then
     fetch face_detection_yunet_2023mar.onnx "$YUNET_320_URL" "$YUNET_320_SHA256" "$YUNET_320_BYTES"
