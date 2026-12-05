@@ -5,7 +5,7 @@
 <h1>Facer.cpp</h1>
 
 <p><b>Real-time face detection + recognition in C++17, on the CPU you already have.</b><br>
-One dependency (<code>opencv_dnn</code>) · no dlib · no TensorFlow · no ONNX Runtime · no Python at runtime · no GPU.</p>
+One dependency (<code>opencv_dnn</code>) · no dlib · no TensorFlow · no ONNX Runtime · no Python at runtime · no GPU required.</p>
 
 <p>
 <a href="https://github.com/eiPI1-0/Facer.cpp/actions/workflows/ci.yml"><img src="https://github.com/eiPI1-0/Facer.cpp/actions/workflows/ci.yml/badge.svg" alt="build: ubuntu-24.04, ctest"></a>
@@ -38,37 +38,14 @@ the end <code>bob</code> sits partly past the right edge. Same scene as one cris
 Detect → align → embed → track → match, plus an HTTP service and a JSON-RPC/MCP server — all
 written here, all measured here, all on CPU.
 
----
-
-## The one number this project exists to get right
-
-There are a thousand face-recognition demos on GitHub. Nearly all of them stop at *"here is a
-cosine similarity"* — a **1:1** number — and then ship a threshold picked from a picture of one
-author's face. The thing you actually deploy is **1:N**: score the query against everybody and
-take the maximum. The two differ by two orders of magnitude, and the failure is silent.
-
-Measured on LFW with the shipped default embedder — 600 identities, 2 photos enrolled and 2
-held out each, so the 1:N gallery is 600 people and the 1:1 tail rests on 1.44M impostor pairs
-(`./facer evaluate <path>/lfw --gallery-photos 2 --probe-photos 2 --limit 600`):
-
-| per-pair threshold | 1:1 false accepts | 1:N false accepts, 600 people |
-|---|---|---|
-| `0.20` — the default this project used to ship | 2.8% | **100% of strangers matched somebody** |
-| **`0.45` — the default now** | 1.0e-5 | **0.92%** |
-
-A false accept raises no error, returns no 503 and adds no latency spike. **It looks exactly like
-success.** So this repository treats the operating point as part of the product:
-
-- `./facer evaluate <dataset>` measures FAR/FRR at **both** 1:1 and 1:N on photos the gallery never
-  saw, and prints `unreachable` instead of a confident number below its own measurement resolution.
-- `serve` and `mcp` estimate what the configured threshold does **to the gallery they just loaded**,
-  warn in the startup log when it is too loose, and answer the same numbers at `/readyz` — with
-  `null` (plus the gallery's certifiable floor) when the tail is unmeasurable, never a comforting
-  `0.0`.
-- Everything else in the repo holds itself to that standard: each claim below names the test,
-  startup check or endpoint that keeps it true.
-
-The accuracy belongs to the models. What this repository adds is that the number is **real**.
+**CPU is the default, not the ceiling.** `dnn.backend` also takes `cuda`, `opencl`, `opencl_fp16`,
+`vulkan`, `npu` and `openvino`: whether a build offers one is asked of the library at startup, and
+a token it cannot run stops the run naming the CMake flag that would enable it — no silent downgrade
+to CPU. Batching follows the backend: it switches itself on for GPU/NPU targets and off for CPU,
+where it is a measured regression (1.31× slower over a varying-face-count frame sequence). (Today
+the GPU path means a 4.x build with the matching plugin: OpenCV 5.x's graph engine still ignores
+the target, and the pipeline says so on stderr — features measured bit-identical to `cpu`.
+Details: [Honest about the edges](#honest-about-the-edges).)
 
 ---
 
@@ -263,6 +240,11 @@ on 5.1.0 lands ~1e-3 away on the scores ([why](docs/models.md#which-opencv-versi
 | 8 workers | p50 100 ms, ≈193 req/s — past here the CPU is the wall |
 | identical requests, SHA-256 result cache on | 205 → **1347 req/s** |
 
+The match threshold is a **1:N** number, not a 1:1 one: a per-pair false-accept rate p compounds
+across a gallery of N as 1−(1−p)^(N−1), so a 2.8% per-pair rate is ~100% against 600 people. The
+arithmetic and both runs are in [docs/evaluation.md](docs/evaluation.md); the rows below are the
+measurement.
+
 | recognition quality (LFW, production path, gallery of 600 people — 1:N is a held-out run, 1:1 is the official pair protocol) | measured |
 |---|---|
 | false accepts at `recognize.thresh: 0.45` | **0.92%** against 600 people (1.83% with MobileFaceNet) |
@@ -332,7 +314,7 @@ prints the whole table with defaults and comments.
 
 | key | default | why you would touch it |
 |---|---|---|
-| `recognize.thresh` | `0.45` | the match threshold — a **gallery-sized** number, see above |
+| `recognize.thresh` | `0.45` | the match threshold — a **gallery-sized** number, the arithmetic in [docs/evaluation.md](docs/evaluation.md) |
 | `detector.input_w/h` | `160×120` | larger buys recall on small or distant faces, roughly quadratically in cost |
 | `detector.conf_thresh` / `nms_thresh` | `0.6` / `0.3` | detection sensitivity and box suppression |
 | `tracker.iou` / `dist_ratio` | `0.30` / `0.60` | the two association gates |
