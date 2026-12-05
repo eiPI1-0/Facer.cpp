@@ -6,6 +6,7 @@
 #include "app/gallery.hpp"
 #include "core/engine.hpp"
 #include "core/face_tracker.hpp"
+#include "core/spoof.hpp"
 #include "core/utils.hpp"
 
 #include <opencv2/highgui.hpp>
@@ -14,6 +15,7 @@
 #include <charconv>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -40,6 +42,9 @@ struct Label {
 
 struct Recognizer {
     std::map<int, Label> label_of;      // 轨迹 ID -> 最近一次真证据
+    // 活体判定缓存（core/spoof.hpp 的 LivenessCache，语义在那里钉：实测帧覆盖
+    // 包括假判定，外推帧沿用，超 max_lost 作废）。
+    LivenessCache spoof_of;
     std::vector<cv::Mat> features;      // 复用，省掉每帧重新分配
 };
 
@@ -50,6 +55,9 @@ struct FrameOut {
                                          // 这里不写死 "Unknown"（万一有人建了 data/Unknown/）
     std::vector<float> scores;           // 仅当 has_score 有意义
     std::vector<char> has_score;
+    std::vector<char> liveness;          // 与 faces 等长：0 = 无判定，1 = live，2 = spoof
+                                         // （draw 据此画红框）；spoof 关着时全 0
+    std::vector<float> liveness_scores;  // 与 faces 等长；仅当 liveness != 0 有意义
 };
 
 // 识别策略：只有"本帧有检测支撑"的轨迹才去对齐+提特征；纯预测的沿用缓存里上一次
@@ -68,11 +76,15 @@ FrameOut recognize_frame(Recognizer& rec,
                          float recogn_thresh,
                          const cv::Mat& im,
                          FeatureExtractor& extractor,
-                         const cv::Size& det_shape) {
+                         const cv::Size& det_shape,
+                         const SpoofDetector* spoof,
+                         float spoof_thresh) {
     FrameOut out;
     out.faces.reserve(tracks.size());
     out.measured.reserve(tracks.size());
     out.names.reserve(tracks.size());
+    out.liveness.reserve(tracks.size());
+    out.liveness_scores.reserve(tracks.size());
 
     std::vector<Face> to_embed;              // 只含有检测支撑的轨迹
     std::vector<size_t> embed_of;            // to_embed[k] -> tracks 下标
@@ -115,6 +127,27 @@ FrameOut recognize_frame(Recognizer& rec,
         }
     }
 
+    // 活体判定（PLAN.md §14）：只对 measured 的脸跑 —— 预测框是 v·age 平移，
+    // 脸一动裁剪就偏，而偏的裁剪产出的判定看上去完全正常（和幽灵框上的垃圾
+    // 特征同一个病）。框从检测空间映到画布坐标（同 draw() 的 rfactor 映射）。
+    // 判定按轨迹 id 缓存：实测帧覆盖（**包括假判定**），外推帧沿用。
+    if (spoof) {
+        const double sx = static_cast<double>(im.cols) / det_shape.width;
+        const double sy = static_cast<double>(im.rows) / det_shape.height;
+        for (const auto& t : tracks) {
+            if (!t.measured) continue;
+            BndBox_xyxy box;
+            box.top_left = {t.face.bbox.top_left.x * sx, t.face.bbox.top_left.y * sy};
+            box.bottom_right = {t.face.bbox.bottom_right.x * sx,
+                                t.face.bbox.bottom_right.y * sy};
+            SpoofVerdict v = spoof->classify(im, box);
+            if (v.ran) {
+                rec.spoof_of.put(t.id, v.score, liveness_pass(v.score, spoof_thresh), frame_no);
+            }
+        }
+    }
+    rec.spoof_of.expire(frame_no, max_lost);
+
     for (const auto& t : tracks) {
         const auto it = rec.label_of.find(t.id);
         if (it == rec.label_of.end()) {
@@ -125,6 +158,15 @@ FrameOut recognize_frame(Recognizer& rec,
             out.names.push_back(it->second.name);
             out.scores.push_back(it->second.score);
             out.has_score.push_back(it->second.has_score ? 1 : 0);
+        }
+        float ls = 0.0f;
+        bool live = false;
+        if (rec.spoof_of.get(t.id, frame_no, max_lost, ls, live)) {
+            out.liveness.push_back(live ? 1 : 2);
+            out.liveness_scores.push_back(ls);
+        } else {
+            out.liveness.push_back(0);
+            out.liveness_scores.push_back(0.0f);
         }
     }
     return out;
@@ -165,6 +207,13 @@ int run_pipeline(const PipelineConfig& cfg, const std::string& source) {
     if (!gallery_err.empty()) std::cerr << "gallery: " << gallery_err << std::endl;
     std::cout << "Loaded " << gallery.size() << " person(s) from " << cfg.data_dir
               << (gallery_rebuilt ? " (rebuilt)" : " (index)") << std::endl;
+
+    // 活体检测器（spoof.enabled，PLAN.md §14）。契约（MiniFASNet 吃裸 BGR 0..255
+    // = identity()）是构造参数；不进 gallery 的任何缓存 —— 换活体模型不重建 gallery.idx。
+    std::unique_ptr<SpoofDetector> spoof;
+    if (cfg.spoof_enabled) {
+        spoof = std::make_unique<SpoofDetector>(cfg.spoof_model, cfg.spoof_scale);
+    }
 
     // 跟踪器默认值来自实测（本机 CPU，960x720，1 张人脸）：YuNet 检测 0.93 ms/帧，
     // MobileFaceNet 提特征 4.47 ms/脸 —— 提取才是瓶颈，跳过检测每帧只省 ~0.75 ms，
@@ -232,7 +281,8 @@ int run_pipeline(const PipelineConfig& cfg, const std::string& source) {
         const FrameOut fr = recognize_frame(recognizer, tracker.tracks(), frame_no,
                                             tracker.params().max_lost, gallery,
                                             cfg.recogn_thresh,
-                                            im, extractor, detector.shape());
+                                            im, extractor, detector.shape(),
+                                            spoof.get(), cfg.spoof_thresh);
         // 一个框一行字（旧版是两行：名字由这里打、置信度由 draw 打）。合并后比旧版还省：
         // 实测所有文字合计 0.05 ms/帧（8 脸），而提特征是 4.47 ms/脸 —— 差两个量级。
         // 认不出的脸打 "? <库里最像的分数>"：这一格以前只有 "Unknown"，而那个数恰好是解释
@@ -240,6 +290,12 @@ int run_pipeline(const PipelineConfig& cfg, const std::string& source) {
         const bool identity = cfg.display_label == "identity";
         std::vector<std::string> texts(fr.faces.size());
         for (size_t i = 0; i < fr.faces.size(); ++i) {
+            // 判为 spoof 的脸：身份标签压掉（镜头前举着 alice 的照片不是 alice），
+            // 框上写活体分数（有符号，负 = 越像假脸）；红框由 draw() 按 liveness 画。
+            if (fr.liveness[i] == 2) {
+                texts[i] = cv::format("spoof %.4f", fr.liveness_scores[i]);
+                continue;
+            }
             std::string text = fr.names[i].empty() ? std::string("?") : fr.names[i];
             if (identity) {
                 if (fr.has_score[i]) text += cv::format(" %.4f", fr.scores[i]);
@@ -257,14 +313,17 @@ int run_pipeline(const PipelineConfig& cfg, const std::string& source) {
         // legend：身份分数是对**整个库取 max**，所以它与库大小有关、不是概率、不同库之间不可比
         // （同一个 0.20 阈值在 610 人库里 99.7% 误识）。判定线与库人数不写在画面上，这个数就
         // 会被当成概率读 —— 正是"分数看起来正常所以没事"那个故障形状的另一半。
-        const std::string legend = identity
+        std::string legend = identity
             ? cv::format("box number = best match cosine, match if >= %.2f  |  gallery %d",
                          cfg.recogn_thresh, static_cast<int>(gallery.size()))
             : std::string("box number = YuNet detection confidence");
+        if (spoof) {
+            legend += cv::format("  |  red box = spoof (liveness < %.2f)", cfg.spoof_thresh);
+        }
         cv::putText(im, legend, cv::Point(0, im.rows - 12), cv::FONT_HERSHEY_SIMPLEX, 0.5,
                     cv::Scalar(200, 200, 200), 1);
 
-        draw(im, fr.faces, rfactor, &fr.measured, &texts);
+        draw(im, fr.faces, rfactor, &fr.measured, &texts, &fr.liveness);
 
         cvtm.reset();
         cv::imshow(title, im);

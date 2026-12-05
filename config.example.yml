@@ -67,6 +67,16 @@ recognize.thresh: 0.45
 # warn at startup when the gallery's own cross-match estimate of the 1:N false-accept rate reaches this (0 = always warn)
 recognize.self_far_warn: 0.01
 
+# --- spoof ---
+# liveness check (presentation attack detection) on every measured face: MiniFASNet V2, one extra forward per face (single-frame, works on any source). Off = every behaviour byte-identical to before. The verdict is cached per track id like the identity label: measured frames overwrite it (including a 'fake' verdict), extrapolated frames reuse the last measured one. Never runs on enroll (enrollment photos are stills by definition - out-of-domain input)
+spoof.enabled: 0
+# MiniFASNet ONNX. V2 (default): public release asset of yakhyo/face-anti-spoofing (tag 'weights'), sha256-pinned in get_models.sh. Fixed 80x80 input (not a dynamic graph - 81x81 is rejected by the Gemm layer), 3 logits, raw BGR 0..255 input (no normalization needed). Deliberately NOT in Gallery::source_stamp: a spoof model swap must not rebuild gallery.idx (same reason as dnn.backend)
+spoof.model: ./models/MiniFASNetV2.onnx
+# decision line on the signed score p_real - max(p_fake) (softmax over the 3 logits; class 1 = Real). score >= thresh is live. 0.0 is exactly argmax==Real, i.e. upstream behaviour - the calibrated value is pending a replay measurement (phone screen / printed photo), see PLAN.md 14.6
+spoof.thresh: 0.00
+# crop expansion factor: the bbox is grown around its centre by this factor and clipped to the frame (no padding - same algorithm as upstream's _crop_face). V2 wants 2.7, the V1SE variant wants 4.0; validate_config checks the pair by model filename. This is NOT the input size - that is the model's fixed 80x80 contract
+spoof.scale: 2.70
+
 # --- display ---
 # display frame = detector input x rfactor; letterbox canvas, and the scale draw()/putText() map detection coords by
 display.rfactor: 6

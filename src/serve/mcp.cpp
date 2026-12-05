@@ -232,6 +232,10 @@ std::string handle_identify(Pipeline& pipeline, const std::string& args, int max
             summary << "; best candidate score "
                     << format_float(f.top_k.front().score, 3);
         }
+        if (f.liveness) {
+            summary << "; liveness " << (f.liveness->live ? "live" : "SPOOF")
+                    << " (score " << format_float(f.liveness->score, 3) << ")";
+        }
     }
     summary << "\nA null match means 'unknown' — do not infer identity from candidate "
                "scores.";

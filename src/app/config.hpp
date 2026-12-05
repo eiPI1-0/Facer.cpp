@@ -98,6 +98,18 @@ struct PipelineConfig {
     float self_far_warn = 0.01f;
     int   rfactor       = 6;      // display_shape = detector_input * rfactor（派生，不可单独设）
 
+    // 活体检测（spoofing / PAD，设计见 PLAN.md §14）。与识别正交的一根轴：识别回答
+    // "是谁"，这里回答"是不是真人"，每张实测脸各一次独立前向（MiniFASNet V2，1.7 MB，
+    // 单帧）。默认关：关着时一切行为逐字节不变，现有锚点不动。
+    int   spoof_enabled = 0;       // 0=off, 1=on（bool 不进 knobs 的 variant，照 batch_mode 的先例）
+    std::string spoof_model = "./models/MiniFASNetV2.onnx";
+    // 有符号分数 p_real - max(p_fake) 的门槛（softmax 三类，class 1 = Real）：score >= thresh
+    // 才算真人。0.0 恰好等价于 argmax==Real（上游行为）；校准值待重放实测后补（PLAN.md §14.6）。
+    float spoof_thresh = 0.0f;
+    // 裁剪外扩系数（bbox 中心外扩 scale 倍、clip 到图内）。V2 要 2.7，V1SE 变体要 4.0，
+    // validate_config 按文件名成对校验。不是输入尺寸——那个是模型契约（80x80 固定，见 core/spoof.hpp）。
+    float spoof_scale = 2.7f;
+
     // 跟踪（关联与生命周期，见 face_tracker.hpp 的设计说明）
     // 关联走两条门取分：框 IoU，或"中心位移 < dist_ratio×框平均尺寸"。
     // 只靠 IoU 会在贴边时把一个脸拆成多条并行轨迹：同一个脸的框几何会在"整脸框"和

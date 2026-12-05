@@ -29,6 +29,11 @@ itself was wrong (bad path, unreadable image, invalid config).
            "top_k":[{"person_id":"alice","score":1.0000}]}]}
 ```
 
+When `spoof.enabled=1` each face object can also carry `"liveness":{"score":0.9851,"live":true}`
+— the real-vs-best-attack margin and the threshold decision. With the feature off the key is
+**absent**, never a fabricated `0`; one serialisation point defines it for all three shells.
+See [docs/spoofing.md](spoofing.md).
+
 That run is `./facer identify --image data/alice/meir.jpg --top-k 2` in a directory whose `data/` holds
 **exactly** those two people — the same public-domain NASA portraits the README screenshot enrolls, one
 photo each (a scratch directory with `data/alice`, `data/bob` and a `models/` symlink works; extra

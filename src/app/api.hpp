@@ -12,6 +12,7 @@
 
 #include "app/config.hpp"
 #include "core/engine.hpp"
+#include "core/spoof.hpp"
 #include "app/gallery.hpp"
 
 namespace facer {
@@ -34,6 +35,14 @@ struct FaceMatch {
 };
 
 // 一张人脸的识别结果。坐标一律是**原图像素**（已从 detector 空间逆映射回来）。
+// 一次活体判定（PLAN.md §14）：score 是 core 的有符号分数
+// p_real - max(p_fake)，live 是它对 spoof.thresh 的判定。服务端**不压身份**：
+// 线上同时携带“是谁”和“是不是真人”两个事实，压不压是客户端的决定。
+struct LivenessVerdict {
+    float score = 0.f;
+    bool live = false;
+};
+
 struct FaceResult {
     int index = 0;
     std::array<float, 4> bbox{};           // x, y, w, h
@@ -44,6 +53,8 @@ struct FaceResult {
     std::string crop_png_b64;
     std::vector<float> embedding;
     bool aligned = false;                  // 对齐成功（否则特征为空，无法匹配）
+    // nullopt = spoof 模型没加载（字段在线上缺席），不是 0 —— 别编一个分数出来。
+    std::optional<LivenessVerdict> liveness;
 };
 
 struct IdentifyResult {
@@ -132,6 +143,10 @@ public:
     const PipelineConfig& config() const { return cfg_; }
     const Gallery& gallery() const { return gallery_; }
 
+    // 活体检测器（spoof.enabled=0 时 nullopt）。demo 的按轨迹判定缓存用它；
+    // 线协议的 face.liveness 在 identify() 里已经填好，不走这里。
+    const SpoofDetector* spoof() const { return spoof_.get(); }
+
     // 单人匹配（demo 的按轨迹缓存标签用）。threshold 之下返回 false，但 score/name
     // 仍写最高分那位 —— 调用方要能解释"最像谁，但不够像"。
     bool best_match(const cv::Mat& feature, float threshold, float& score,
@@ -153,6 +168,7 @@ private:
     cv::Size display_shape_;      // letterbox 画布（固定，与请求无关）
     int border_mode_ = cv::BORDER_CONSTANT;
     std::unique_ptr<FeatureExtractor> extractor_;
+    std::unique_ptr<SpoofDetector> spoof_;  // nullopt 当 spoof.enabled=0
     Gallery gallery_;
     std::vector<cv::String> output_names_;
     DNNConfig dnn_config_;

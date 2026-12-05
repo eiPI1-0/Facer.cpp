@@ -3,8 +3,9 @@
 #
 #   ./scripts/get_models.sh [models_dir] [--with-yunet-320] [--check]
 #
-# By default: the 160x120 YuNet detector export and the default embedder
-# (edgeface_xs_gamma_06.onnx) — the two files this project is built and measured against.
+# By default: the 160x120 YuNet detector export, the default embedder
+# (edgeface_xs_gamma_06.onnx) and the liveness model (MiniFASNetV2.onnx, only used when
+# spoof.enabled=1 — fetched anyway, it is 1.7 MB).
 # --with-yunet-320 additionally fetches opencv_zoo's 320x320 export (per-level head; the
 # code recognizes it from the model's own layer names). It is not the default because it
 # is not a free upgrade — see README.md, "Swapping models".
@@ -30,6 +31,14 @@ YUNET_160_BYTES=345478
 EMBEDDER_URL="https://github.com/yakhyo/edgeface-onnx/releases/download/weights/edgeface_xs_gamma_06.onnx"
 EMBEDDER_SHA256="9206e2eb13a2761d7b5b76e13016d4b9acd3fa3535a9a09939f3adacd139a5ff"
 EMBEDDER_BYTES=7277264
+
+# Liveness (spoofing) model, used when spoof.enabled=1 (PLAN.md §14). Public release asset
+# of yakhyo/face-anti-spoofing (tag 'weights'). Same pinning discipline as the embedder:
+# an asset re-uploaded under the same name would silently change every verdict.
+# Fixed 80x80 input, 3 logits (class 1 = Real), raw BGR 0..255 input.
+SPOOF_URL="https://github.com/yakhyo/face-anti-spoofing/releases/download/weights/MiniFASNetV2.onnx"
+SPOOF_SHA256="b32929adc2d9c34b9486f8c4c7bc97c1b69bc0ea9befefc380e4faae4e463907"
+SPOOF_BYTES=1743581
 
 # Also pinned to the commit that shipped it ("update yunet to v2", 2023-06-06).
 # Git-LFS hosted upstream: go through github.com/<repo>/raw/<commit>/<path>, which serves
@@ -123,6 +132,7 @@ if [ "$CHECK_ONLY" = "1" ]; then
     BAD=0
     verify yunet_120x160.onnx "$YUNET_160_SHA256"
     verify edgeface_xs_gamma_06.onnx "$EMBEDDER_SHA256"
+    verify MiniFASNetV2.onnx "$SPOOF_SHA256"
     if [ "$WITH_320" = "1" ]; then
         verify face_detection_yunet_2023mar.onnx "$YUNET_320_SHA256"
     fi
@@ -138,6 +148,7 @@ mkdir -p "$MODELS_DIR"
 
 fetch yunet_120x160.onnx "$YUNET_160_URL" "$YUNET_160_SHA256" "$YUNET_160_BYTES"
 fetch edgeface_xs_gamma_06.onnx "$EMBEDDER_URL" "$EMBEDDER_SHA256" "$EMBEDDER_BYTES"
+fetch MiniFASNetV2.onnx "$SPOOF_URL" "$SPOOF_SHA256" "$SPOOF_BYTES"
 
 if [ "$WITH_320" = 1 ]; then
     fetch face_detection_yunet_2023mar.onnx "$YUNET_320_URL" "$YUNET_320_SHA256" "$YUNET_320_BYTES"

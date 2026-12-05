@@ -16,6 +16,15 @@ Related: [evaluation.md](evaluation.md), [models.md](models.md), [architecture.m
   pipeline would give it.
 - `identify` / `serve` / `mcp` are headless, but there is no batch mode that writes
   annotated images: the only visual output is the `demo` window, which needs a display.
+- **Liveness (spoofing) is opt-in and its threshold is not yet calibrated on physical replay.**
+  `spoof.thresh`'s default `0.0` is exactly upstream's argmax==Real; the replay half of the
+  calibration needs a camera pointed at a phone screen / a printed photo — a hand-run session, not
+  a ctest. And on the shipped historical-portrait corpus **48 of 66 enrolled photos score below 0**
+  at that threshold: MiniFASNet was trained on modern photography, and century-old printed
+  reproductions have print-like grain by construction, so the model flags them. Enabling the
+  feature against this `data/` therefore rejects most enrolled historical faces until a calibrated
+  threshold exists — see [spoofing.md](spoofing.md) for the measured distribution and the
+  calibration command.
 - YuNet's landmarks are coarse: fit residuals are 3–5 px and detection boxes jitter by
   ~5 px frame to frame. Identity assignment is robust to this; box edges are not perfectly
   still.

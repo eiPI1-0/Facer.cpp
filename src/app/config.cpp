@@ -244,6 +244,33 @@ const std::vector<Knob>& knobs() {
         {"recognize.self_far_warn", &PipelineConfig::self_far_warn, 0.0, 1.0,
          "recognition", "warn at startup when the gallery's own cross-match estimate of "
                         "the 1:N false-accept rate reaches this (0 = always warn)"},
+        {"spoof.enabled", &PipelineConfig::spoof_enabled, 0, 1,
+         "spoof", "liveness check (presentation attack detection) on every measured face: "
+                  "MiniFASNet V2, one extra forward per face (single-frame, works on any "
+                  "source). Off = every behaviour byte-identical to before. The verdict is "
+                  "cached per track id like the identity label: measured frames overwrite it "
+                  "(including a 'fake' verdict), extrapolated frames reuse the last measured "
+                  "one. Never runs on enroll (enrollment photos are stills by definition - "
+                  "out-of-domain input)"},
+        {"spoof.model", &PipelineConfig::spoof_model,
+         -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+         "spoof", "MiniFASNet ONNX. V2 (default): public release asset of "
+                  "yakhyo/face-anti-spoofing (tag 'weights'), sha256-pinned in get_models.sh. "
+                  "Fixed 80x80 input (not a dynamic graph - 81x81 is rejected by the Gemm "
+                  "layer), 3 logits, raw BGR 0..255 input (no normalization needed). "
+                  "Deliberately NOT in Gallery::source_stamp: a spoof model swap must not "
+                  "rebuild gallery.idx (same reason as dnn.backend)"},
+        {"spoof.thresh", &PipelineConfig::spoof_thresh, -1.0, 1.0,
+         "spoof", "decision line on the signed score p_real - max(p_fake) (softmax over the "
+                  "3 logits; class 1 = Real). score >= thresh is live. 0.0 is exactly "
+                  "argmax==Real, i.e. upstream behaviour - the calibrated value is pending a "
+                  "replay measurement (phone screen / printed photo), see PLAN.md 14.6"},
+        {"spoof.scale", &PipelineConfig::spoof_scale, 1.0, 8.0,
+         "spoof", "crop expansion factor: the bbox is grown around its centre by this factor "
+                  "and clipped to the frame (no padding - same algorithm as upstream's "
+                  "_crop_face). V2 wants 2.7, the V1SE variant wants 4.0; validate_config "
+                  "checks the pair by model filename. This is NOT the input size - that is "
+                  "the model's fixed 80x80 contract"},
         {"display.rfactor", &PipelineConfig::rfactor, 1, 16,
          "display", "display frame = detector input x rfactor; letterbox canvas, and the "
                     "scale draw()/putText() map detection coords by"},
@@ -495,6 +522,22 @@ bool validate_config(const PipelineConfig& cfg, std::string& err,
         return false;
     }
 
+    // spoof 的裁剪系数与模型变体是成对的：V2 -> 2.7，V1SE -> 4.0。错配不崩、
+    // 不报错，只是判定整体失真（裁剪窗口系统性偏大/偏小）—— 和 embedder 契约同一种
+    // “看起来正常的全错”，所以硬停。按**文件名**认模型（同下面的模型契约警告：
+    // resolve_asset_paths 已重写过相对路径，只有文件名比得中）。
+    if (cfg.spoof_enabled) {
+        const std::string spoof_name = std::filesystem::path(cfg.spoof_model).filename();
+        const double want = spoof_name == "MiniFASNetV1SE.onnx" ? 4.0 :
+                            spoof_name == "MiniFASNetV2.onnx" ? 2.7 : -1.0;
+        if (want > 0.0 && cfg.spoof_scale != static_cast<float>(want)) {
+            err = "spoof.scale: '" + spoof_name + "' wants " + std::to_string(want) +
+                  ", got " + std::to_string(cfg.spoof_scale) +
+                  " (V1SE pairs with 4.0, V2 with 2.7)";
+            return false;
+        }
+    }
+
     // 输入契约：std 必须为正。std=0 让整段 blob 变成常数（网络输出与输入无关），std<0 把
     // 通道翻成负数 —— 两者都是“不报错、只是全错”，所以在这里硬停而不是警告。
     const float means[3] = {cfg.embedder_mean_r, cfg.embedder_mean_g, cfg.embedder_mean_b};
@@ -657,6 +700,16 @@ bool check_model_files(const PipelineConfig& cfg, std::string& err, std::string*
         if (!sniff_model_file(*m.path, problem)) {
             err = std::string(m.key) + ": model file " + *m.path + " " + problem;
             if (hint) *hint = asset_hint(m.key, *m.path);
+            return false;
+        }
+    }
+    // spoof 模型只在 enabled 时要求在场（关掉时它不存在是正常状态，
+    // 不该拦住一次合法的 run）。
+    if (cfg.spoof_enabled) {
+        std::string problem;
+        if (!sniff_model_file(cfg.spoof_model, problem)) {
+            err = std::string("spoof.model") + ": model file " + cfg.spoof_model + " " + problem;
+            if (hint) *hint = asset_hint("spoof.model", cfg.spoof_model);
             return false;
         }
     }

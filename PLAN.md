@@ -914,3 +914,122 @@ common(0) < core(1) < app(2) < serve(3) < cli(4) < src/main.cpp(5)
 CMake（负例已实测：`#include "log.hpp"` 与 `"app/nope.hpp"` 都报错并给出行号）。
 
 完整计划、逐文件动作、验证配方在 **`RFPLAN.md`**；本节只留结论，不重复细节。
+
+## 14. P6：spoofing（活体检测）— 设计（2026-12-05）
+
+识别回答"是谁"，spoofing 回答"是不是真人"。两者是**正交的两根轴**：每张脸各一次独立前向，
+谁也不吞并谁——不做"活体识别"混合模型，那是把两个可测的性质搅成一个不可测的数。
+
+### 14.1 模型：MiniFASNet V2，单帧判定（已实测的事实）
+
+- 权重来自 yakhyo/face-anti-spoofing 的 `weights` release（2025-12-20），公开下载：
+  `https://github.com/yakhyo/face-anti-spoofing/releases/download/weights/MiniFASNetV2.onnx`，
+  sha256 `b32929adc2d9c34b9486f8c4c7bc97c1b69bc0ea9befefc380e4faae4e463907`（1,743,581 B，
+  与本机 `build/models/MiniFASNetV2.onnx` 逐字节一致）。变体 `MiniFASNetV1SE.onnx`
+  （sha256 `ebab7f90c7833fbccd46d3a555410e78d969db5438e169b6524be444862b3676`，crop scale 4.0）
+  不进默认分发。
+- **输入固定 80×80**（非动态图：81×81 被 Gemm 的 K 维拒绝，`K_a=2048 vs K_b=512`）；
+  **输出 `1×3` logits**。预处理是**裸 BGR 像素 0–255、无归一化**（上游 `onnx_inference.py`
+  直接 `astype(np.float32)` 进模型）——正好落在现有 `NetPreprocess::identity()` 上，零新机制。
+- **类别语义：softmax 三列中 class 1 = Real**，0/2 是两种假脸（打印照片 / 屏幕重放）。
+  上游两处独立确认（`uniface` 的 `is_real = argmax==1`；`onnx_inference.py` 同一判定）。
+  校准阶段还要用实拍照片复核一次（class 1 应在真人脸上占优）。
+- V2（scale 2.7）默认。选它因为：体量和 EdgeFace-XS 一个量级（1.7 MB）、`cv::dnn` 直接加载、
+  raw-pixel 输入落进现有 preprocess 类型、同一作者血统（许可证与 EdgeFace 一起写进 docs/models.md）。
+- **不上 rPPG/时序活体**（v1）：rPPG 要连续视频 + 稳定光照，对 `identify`、静图、MP4 源全部失效，
+  且进不了 ctest。MiniFASNet 是单帧的，**任何源都能跑**——照片源上"活体"判的是"这张脸看起来是
+  实拍还是屏幕/照片的再呈现"，语义依然成立。`SpoofDetector` 留成可替换的类，rPPG 是第二个实现，
+  不是重构。
+
+### 14.2 落点：`src/core/spoof.{hpp,cpp}`
+
+```cpp
+struct SpoofVerdict { float score; bool ran; };   // score ∈ [-1,1]，ran=false 当模型没加载
+
+class SpoofDetector {                              // 与 Detector/FeatureExtractor 同形
+public:
+    SpoofDetector(const std::string& model, NetPreprocess pre);
+    SpoofVerdict classify(const cv::Mat& img, const BndBox_xyxy& box) const;
+};
+```
+
+三个契约级决定：
+
+**(a) 输出一个有符号分数，不输出 bool。** `score = p_real − max(p_fake)`（softmax 后的三类概率）。
+它对 p_real 单调，`score ≥ 0` 恰好等价于 argmax==Real——默认阈值 0.0 就复刻上游行为，之后校准再挪。
+对外只有**一个数、一个阈值**，没有 uniface 那个"confidence 是预测类的概率、不是 P(real)"的语义陷阱，
+也没有哨兵值。
+
+**(b) 裁剪只依赖框，不依赖关键点。** 框中心外扩 `spoof.scale`（V2=2.7）倍、**clip 到图内**
+（窗口贴边时收缩，**不 pad**——和上游 `_crop_face` 逐像素同算法）、resize 到图声明的输入尺寸
+（从图上读，不做 knob——少一个能配错的地方）。裁剪几何是纯函数，可以无权重进 ctest。
+关键点质量差不影响活体判定。
+
+**(c) 只对 `measured` 的脸跑。** 照搬 embed 的契约：预测框是 v·age 平移，脸一动裁剪就偏，
+而偏的裁剪产出的判定**看上去完全正常**——和幽灵框上的垃圾特征同一个病。判定按轨迹 id 缓存
+（和 `label_of` 完全同构）：每个实测帧**覆盖，包括低分结果**（"走开的骗子"不能留着 real），
+外推帧沿用上次实测分数。
+
+### 14.3 策略放在边缘，core 只出数
+
+沿用仓库哲学（"Core never decides what the number means"）：
+
+| 边缘 | 行为 |
+|---|---|
+| **demo** | 实测帧 `score < spoof.thresh` → 红框 + 框上写 `spoof −0.31`，**身份标签压掉**（镜头前举着 alice 的照片不是 alice）；外推帧沿用缓存判定，框色跟实测走 |
+| **identify / serve / mcp** | face 对象加 `liveness: {"score": …, "live": …}`，模型没加载时字段缺席。**服务端不压身份**——线上同时携带"是谁"和"是不是真人"，压不压是客户端的决定；服务端吞掉 identity 会丢信息、还破坏"matched 是对你的库的陈述"这条契约 |
+| **enroll** | **不跑** PAD。注册照片按定义就是静图，是域外输入——写进文档，防止将来"顺手"给 enroll 加活体门 |
+
+### 14.4 配置面（全进 `knobs()`）
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `spoof.enabled` | `false` | 关着时一切行为逐字节不变（现有锚点不动） |
+| `spoof.model` | `./models/MiniFASNetV2.onnx` | |
+| `spoof.thresh` | `0.0` | 有符号分数的门槛；0.0 = argmax 等价，校准后挪 |
+| `spoof.scale` | `2.7` | V2 的裁剪系数；换 V1SE 要 4.0，`validate_config` 里成对校验 |
+
+**不进 `Gallery::source_stamp`**：spoof 不影响特征，换活体模型不该重建 `gallery.idx`
+（和 `dnn.backend` 同一个理由）。
+
+### 14.5 分发与测试
+
+- `get_models.sh` 默认抓 MiniFASNetV2.onnx（URL 钉死 + sha256 `b32929ad…`，与现有权重同一套），
+  `--check` 覆盖它。`check_model_files()` 只在 `spoof.enabled` 时要求它存在。
+- **第 8 个 ctest target `tests/spoofing.cpp`**（无权重）：裁剪几何纯函数（中心外扩、clip 到边界、
+  非法框报错）、score→live 的阈值语义（含 0.0 边界）、判定缓存的覆盖语义（负判定必须覆盖旧的）。
+  线协议守卫：identify JSON 在 enabled 时必带 `liveness`、disabled 时必缺席。
+  `layers` 守卫自动覆盖新文件的层级方向。
+
+### 14.6 校准（让它成真的部分）
+
+阈值不许拍脑袋——仓库的规矩。实现完成后拍几段重放（手机屏、打印照）实测 score 分布，定
+`spoof.thresh` 默认值并把分布写进 `docs/spoofing.md`。在那之前默认 0.0（argmax 等价），
+README 如实写"默认即上游行为，校准值待补"。
+
+### 14.7 明确不做（v1）
+
+rPPG/时序活体（第二个 head，以后）；3D 面具的任何声明（模型自己都说 limited）；新 HTTP 端点
+（它是 face 的字段，不是端点）；enroll 门；GPU 特殊处理（批处理照旧跟后端走）。
+
+实现顺序：core 类 + CMake → knobs + 校验 → demo/线协议接线 → get_models → ctest → 文档
+
+### 14.8 落地状态（2026-12-05）
+
+按上面的顺序全部做完，偏差与实测如下：
+
+- **core**：`src/core/spoof.{hpp,cpp}` —— `SpoofDetector`（构造参数 `scale`，输入尺寸 80×80 是
+  成员默认而非构造参数：OpenCV 的 Net 没有公开的查输入形状 API，它是模型契约）、
+  `spoof_crop_window`（与上游 `_crop_face` 逐像素同算法）、`LivenessCache` +
+  `liveness_pass`（demo 与 serve 共用，两处不可能各写一套）。
+- **线协议**：三个外壳共用 `identify_to_json` 一个序列化点；有判定才带
+  `"liveness":{"score":…,"live":…}`，关掉时字段**缺席**（不是编造的 0）。
+- **实测**：classify 中位 **0.79 ms/脸**（p90 0.81，n=60；embed 是 5.94 ms，即 +11.5%）；
+  demo 静图源首帧 13.79 → 16.06 ms（+2.3 ms 是一次性网络初始化，不是稳态）。
+- **ctest 第 8 个 target `spoofing`**（无权重）：裁剪几何、0.0 边界、缓存覆盖、线协议在场/缺席。
+- **校准状态（§14.6 的那一半还没做）**：重放校准要物理介质对镜头；现在测的是活体侧——随仓库
+  发的 23 人语料 66 张照片里 **48 张 score < 0**（历史肖像带印刷纹理，模型训练域是现代摄影；
+  同一身份内逐张分裂）。分布表和复跑命令在 `docs/spoofing.md`。在那之前 `spoof.thresh` 默认
+  0.0，README/CHANGELOG/limitations 都如实写"校准值待补"。
+（README 双语 + docs/）→ 重放校准。改动面最大的是 `demo.cpp` 的 `FrameOut`（加 liveness 平行数组）
+和 `api.cpp` 的 face JSON——都是现有模式的复制，不是新机制。

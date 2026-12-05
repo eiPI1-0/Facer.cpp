@@ -302,6 +302,12 @@ Pipeline::Pipeline(const PipelineConfig& cfg) : cfg_(cfg) {
     else border_mode_ = cv::BORDER_CONSTANT;
     extractor_->set_align_border(border_mode_);
 
+    // 活体检测器（PLAN.md §14）。契约（MiniFASNet 吃裸 BGR 0..255 = identity()）
+    // 是构造参数；不进 Gallery::source_stamp —— 换活体模型不该重建 gallery.idx。
+    if (cfg.spoof_enabled) {
+        spoof_ = std::make_unique<SpoofDetector>(cfg.spoof_model, cfg.spoof_scale);
+    }
+
     // 注册永远按配置的默认检测尺寸走（画布固定），否则换请求尺寸就会重算 gallery。
     // 有索引就只读索引（不解码照片），源文件/模型变了才重建。
     std::string gallery_err;
@@ -428,6 +434,21 @@ IdentifyResult Pipeline::identify(const cv::Mat& img, const IdentifyOptions& opt
             fr.embedding.resize(dims);
             const float* ptr = feat.ptr<float>();
             std::copy(ptr, ptr + dims, fr.embedding.begin());
+        }
+
+        // 活体判定：每张检出的脸都跑（与 matched 无关）。框从检测空间映到画布
+        // 坐标（work 始终是 display_shape_，同 draw() 的 rfactor 映射）；只对
+        // 检出的脸跑——线协议没有外推帧，不存在轨迹缓存的问题（那是 demo 的事）。
+        if (spoof_) {
+            const float sx = static_cast<float>(work.cols) / det_shape.width;
+            const float sy = static_cast<float>(work.rows) / det_shape.height;
+            BndBox_xyxy box;
+            box.top_left = {f.bbox.top_left.x * sx, f.bbox.top_left.y * sy};
+            box.bottom_right = {f.bbox.bottom_right.x * sx, f.bbox.bottom_right.y * sy};
+            SpoofVerdict v = spoof_->classify(work, box);
+            if (v.ran) {
+                fr.liveness = LivenessVerdict{v.score, liveness_pass(v.score, cfg_.spoof_thresh)};
+            }
         }
 
         out.faces.push_back(std::move(fr));
@@ -611,6 +632,11 @@ std::string identify_to_json(const IdentifyResult& r, const IdentifyOptions& opt
            << "," << format_float(f.bbox[2]) << "," << format_float(f.bbox[3]) << "],";
         os << "\"det_score\":" << format_float(f.det_score) << ",";
         os << "\"aligned\":" << (f.aligned ? "true" : "false") << ",";
+        // liveness 只在 spoof 模型加载时出现（nullopt = 字段缺席，不是 0）。
+        if (f.liveness) {
+            os << "\"liveness\":{\"score\":" << format_float(f.liveness->score)
+               << ",\"live\":" << (f.liveness->live ? "true" : "false") << "},";
+        }
 
         if (f.landmarks) {
             const Landmarks_5& lm = *f.landmarks;

@@ -13,7 +13,7 @@
 <img src="https://img.shields.io/badge/C%2B%2B-17-00599C.svg" alt="C++17">
 <img src="https://img.shields.io/badge/OpenCV-4.x%20%C2%B7%205.1-5C3EE8.svg" alt="OpenCV 4.x and 5.1, dnn module">
 <img src="https://img.shields.io/badge/dependencies-1%20%28OpenCV%29-brightgreen.svg" alt="One dependency">
-<img src="https://img.shields.io/badge/ctest-7%20targets%20%C2%B7%200.9%20s-success.svg" alt="7 ctest targets">
+<img src="https://img.shields.io/badge/ctest-8%20targets%20%C2%B7%201.1%20s-success.svg" alt="8 ctest targets">
 <a href="https://github.com/eiPI1-0/Facer.cpp/stargazers"><img src="https://img.shields.io/github/stars/eiPI1-0/Facer.cpp?style=social" alt="Stars"></a>
 </p>
 
@@ -64,7 +64,7 @@ git clone https://github.com/eiPI1-0/Facer.cpp
 cd Facer.cpp && mkdir -p build && cd build && cmake .. && make
 
 # 3 —— 模型与照片（都不进 git：权重和人脸照片不在本仓库分发）
-cd .. && ./scripts/get_models.sh  # 检测器 + 默认 embedder，版本写死、sha256 校验 → build/models/
+cd .. && ./scripts/get_models.sh  # 检测器 + embedder + 活体网络，版本写死、sha256 校验 → build/models/
 mkdir -p build/data/your_name     # 每人一个目录，照片数量不限
 # ... 可选：MobileFaceNet 放到 build/models/mobilefacenet.onnx（A/B 对照的参考模型）
 
@@ -72,8 +72,8 @@ mkdir -p build/data/your_name     # 每人一个目录，照片数量不限
 cd build && ./facer identify --image data/your_name/*.jpg
 ```
 
-两个权重（检测器 + 默认的 EdgeFace-XS embedder）由脚本下载并校验 sha256，URL 钉死在
-`scripts/get_models.sh` 里。**照片集不下载**：本仓库不分发人脸，也不为它能跑的每个模型背书
+三个钉死的权重（检测器 + 默认 EdgeFace-XS embedder + 可选活体网络 MiniFASNet V2）由脚本下载
+并校验 sha256，URL 钉死在 `scripts/get_models.sh` 里。**照片集不下载**：本仓库不分发人脸，也不为它能跑的每个模型背书
 （默认 embedder 的许可证情况写在 [docs/models.md](docs/models.md)，这也是脚本只抓它、不抓
 MobileFaceNet 的原因）。embedder 的契约（112×112 输入、512 维输出、ArcFace 式对齐），以及换模型
 会悄悄改掉什么：[docs/models.md](docs/models.md)。
@@ -101,6 +101,12 @@ MobileFaceNet 的原因）。embedder 的契约（112×112 输入、512 维输�
 | `./facer demo <source>` | 交互窗口 |
 
 `./facer 0` 仍然等于 `./facer demo 0`，所以旧写法继续可用。任何命令加 `--help` 都会打出完整参数表。
+
+**活体检测（spoofing）默认关闭。** `--set spoof.enabled=1` 会给每张脸多跑一个网络（MiniFASNet V2：
+每脸实测 **0.79 ms**，对比 embed 的 5.94 ms），JSON 里每张脸带一个 `liveness` 字段；demo 窗口里
+被判假的脸画红框、标 `spoof 0.99`，身份标签压掉。默认阈值 `0.0` 就是上游的 argmax==Real；重放
+校准如实写在 docs 里——包括随仓库发的历史肖像语料会把分数打成什么样。详见
+[docs/spoofing.md](docs/spoofing.md)。
 
 ### `identify` —— stdout 只有 JSON，别的什么都没有
 
@@ -246,13 +252,13 @@ pair 协议再加 `--pairs <path>/pairs.txt`。两个 embedder 的几列来自�
 | 构建与检查 | 实测 |
 |---|---|
 | 干净构建，`-j16` | **23 s** |
-| `ctest`（7 个 target） | **0.9 s** —— 且不需要任何模型权重 |
+| `ctest`（8 个 target） | **1.1 s** —— 且不需要任何模型权重 |
 | 改一个子命令后的重编译 | 1.4 – 1.9 s |
 
 **自己验一遍**（三条命令，不需要摄像头）：
 
 ```sh
-cd build && ctest --output-on-failure        # 闸门、跟踪器、准入、评估、预处理、后端 token、分层
+cd build && ctest --output-on-failure        # 闸门、跟踪器、准入、评估、预处理、活体、后端 token、分层
 
 ./facer serve --port 8080 --workers 4 &       # 两个都在 build/ 里跑
 python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、p50/p90/p99
@@ -298,6 +304,7 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
 | `tracker.detect_every` / `max_lost` / `min_hits` | `1` / `5` / `2` | 检测节奏与轨迹生命周期 |
 | `align.border` | `constant` | 边缘被裁的脸，对齐窗口怎么填 |
 | `display.rfactor` | `6` | 显示画布 = 检测器输入 × 6（也就是 letterbox 的目标尺寸） |
+| `spoof.enabled` / `spoof.thresh` | `0` / `0.0` | 活体判定——`0.0` 就是上游的 argmax==Real；重放校准还没做，见 [docs/spoofing.md](docs/spoofing.md) |
 | `log.sink` / `log.level` | `stderr` / `warn` | 审计行忽略级别；只有 `sink: off` 能让它们安静 |
 | `paths.root` / `data_dir` / `gallery_index` | cwd / `./data/` / `./gallery.idx` | 资源解析和持久化特征索引 |
 
@@ -333,7 +340,7 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
   NASA 肖像，注册成 `alice` 和 `bob`），那是回归信号，不是基准。仓库里不带任何带标注的人脸数据集，
   每个准确率数字都是 `./facer evaluate` 手跑出来的 LFW 结果。
 - **CI 只覆盖不需要权重的那一半，而且只在 OpenCV 4.x 上。** `.github/workflows/ci.yml` 在
-  ubuntu-24.04 上用发行版的 OpenCV 4.x 构建，跑那七个 `ctest` target，外加配置 dump 和 CLI 两个守卫：
+  ubuntu-24.04 上用发行版的 OpenCV 4.x 构建，跑那八个 `ctest` target，外加配置 dump 和 CLI 两个守卫：
   不抓权重、不放照片、不联网，所以它不证明任何关于准确率或延迟的事。那些数字保持手跑，命令都写在
   仓库里，读的人可以自己复现，不必选择相信。5.x 也是同样办法验的：手工对 5.1.0 构建、运行——要在
   CI 里覆盖它，等于每个 job 先把 OpenCV 编一遍。没有 linter，也没有格式化配置。
@@ -356,6 +363,7 @@ python3 ../scripts/stress.py 8080 8 50 photo.jpg    # keep-alive 压测：qps、
 | [docs/configuration.md](docs/configuration.md) | 优先级、扁平文件格式、坏输入、`paths.root`、注册语义、库索引、完整的旋钮表 |
 | [docs/evaluation.md](docs/evaluation.md) | 1:1 与 1:N 的算术、两次互不重叠身份的 LFW run、`unreachable` 与测量分辨率、启动自检怎么估 FAR |
 | [docs/architecture.md](docs/architecture.md) | 分层链与命名空间规则、真正花过调试时间的坑、一次改动怎么验证 |
+| [docs/spoofing.md](docs/spoofing.md) | 可选的活体网络：3-logit 导出意味着什么、分数怎么算、每脸实测开销、线协议字段，以及校准状态（含还没做的那一半） |
 | [docs/limitations.md](docs/limitations.md) | 完整清单，包括固定检测器导出不可靠的最后一层，以及 `PriorBox::decode` 怎么把它关住 |
 
 ---
@@ -386,7 +394,7 @@ src/common → src/core → src/app → src/serve → src/cli        (src/main.c
 第 0-3 层共用一个 `facer` 命名空间，只有 `src/cli/` 和入口点在外面。
 
 ```sh
-cd build && ctest --output-on-failure     # 7 个 target，0.9 s，不需要权重
+cd build && ctest --output-on-failure     # 8 个 target，1.1 s，不需要权重
 ./facer --help                             # 所有命令；'--dump-config' 给出所有旋钮
 ```
 

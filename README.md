@@ -13,7 +13,7 @@ One dependency (<code>opencv_dnn</code>) · no dlib · no TensorFlow · no ONNX 
 <img src="https://img.shields.io/badge/C%2B%2B-17-00599C.svg" alt="C++17">
 <img src="https://img.shields.io/badge/OpenCV-4.x%20%C2%B7%205.1-5C3EE8.svg" alt="OpenCV 4.x and 5.1, dnn module">
 <img src="https://img.shields.io/badge/dependencies-1%20%28OpenCV%29-brightgreen.svg" alt="One dependency">
-<img src="https://img.shields.io/badge/ctest-7%20targets%20%C2%B7%200.9%20s-success.svg" alt="7 ctest targets">
+<img src="https://img.shields.io/badge/ctest-8%20targets%20%C2%B7%201.1%20s-success.svg" alt="8 ctest targets">
 <a href="https://github.com/eiPI1-0/Facer.cpp/stargazers"><img src="https://img.shields.io/github/stars/eiPI1-0/Facer.cpp?style=social" alt="Stars"></a>
 </p>
 
@@ -67,7 +67,7 @@ git clone https://github.com/eiPI1-0/Facer.cpp
 cd Facer.cpp && mkdir -p build && cd build && cmake .. && make
 
 # 3 — assets (gitignored: weights and photos are not redistributed here)
-cd .. && ./scripts/get_models.sh  # pinned detector + default embedder, sha256-verified → build/models/
+cd .. && ./scripts/get_models.sh  # pinned detector + embedder + liveness net, sha256-verified → build/models/
 mkdir -p build/data/your_name     # one folder per person, any number of photos
 # ... optional: MobileFaceNet at build/models/mobilefacenet.onnx (the A/B harness reference)
 
@@ -75,8 +75,9 @@ mkdir -p build/data/your_name     # one folder per person, any number of photos
 cd build && ./facer identify --image data/your_name/*.jpg
 ```
 
-Both pinned weights (detector + the default EdgeFace-XS embedder) are fetched for you,
-checksum-verified, from the URLs pinned in `scripts/get_models.sh`. **Your photo set is not** — this
+The three pinned weights — detector, the default EdgeFace-XS embedder, and the opt-in liveness net
+(MiniFASNet V2) — are fetched for you, checksum-verified, from the URLs pinned in
+`scripts/get_models.sh`. **Your photo set is not** — this
 repository does not redistribute faces, and it does not vouch for the license of every model it can
 run (the default embedder's license picture is written out in [docs/models.md](docs/models.md); it is
 why `get_models.sh` fetches that one and not MobileFaceNet). The embedder contract (112×112 input,
@@ -107,6 +108,13 @@ Nine commands, one binary.
 
 `./facer 0` still means `./facer demo 0`, so old invocations keep working. `--help` on any command
 prints its full flag list.
+
+**Liveness (spoofing) is opt-in.** `--set spoof.enabled=1` runs a third net per face (MiniFASNet V2:
+**0.79 ms** measured per face, against the 5.94 ms embed) and puts a `liveness` field on every face
+in the JSON; in the demo a face judged fake gets a red box and a `spoof 0.99` label instead of the
+identity. The default threshold `0.0` is exactly upstream's argmax==Real, and the replay
+calibration is written up as-is — including what the shipped historical-portrait corpus does to
+the scores. Detail: [docs/spoofing.md](docs/spoofing.md).
 
 ### `identify` — stdout is JSON, nothing else
 
@@ -267,7 +275,7 @@ certify is how a threshold becomes a superstition.
 | build & checks | measured |
 |---|---|
 | clean build, `-j16` | **23 s** |
-| `ctest` (7 targets) | **0.9 s** — and no model weights needed |
+| `ctest` (8 targets) | **1.1 s** — and no model weights needed |
 | recompile after editing one subcommand | 1.4 – 1.9 s |
 
 **Prove them yourself** (three commands, no camera):
@@ -321,6 +329,7 @@ prints the whole table with defaults and comments.
 | `tracker.detect_every` / `max_lost` / `min_hits` | `1` / `5` / `2` | detection cadence and track lifecycle |
 | `align.border` | `constant` | how the alignment window is filled for edge-clipped faces |
 | `display.rfactor` | `6` | display canvas = detector input × 6 (the letterbox target) |
+| `spoof.enabled` / `spoof.thresh` | `0` / `0.0` | the liveness verdict — `0.0` is upstream's argmax==Real; the replay calibration is not done yet, see [docs/spoofing.md](docs/spoofing.md) |
 | `log.sink` / `log.level` | `stderr` / `warn` | audit lines ignore the level; only `sink: off` silences them |
 | `paths.root` / `data_dir` / `gallery_index` | cwd / `./data/` / `./gallery.idx` | asset resolution and the persistent feature index |
 
@@ -350,6 +359,13 @@ range. [docs/configuration.md](docs/configuration.md).
   created `0600`; the mitigation is the file mode and the flag that disables the cache — not a
   security claim.
 - **No enrollment over a network transport**, and no enrollment tool in MCP.
+- **Liveness is opt-in and its threshold is uncalibrated on physical replay.** `spoof.thresh`'s
+  default `0.0` is exactly upstream's argmax==Real; the replay half of the calibration needs a camera
+  pointed at a phone screen / a printed photo. On the shipped historical-portrait corpus 48 of 66
+  enrolled photos score below 0 at that threshold — the model was trained on modern photography — so
+  enabling it against this `data/` rejects most enrolled historical faces until a calibrated
+  threshold exists. Measured distribution and the calibration command:
+  [docs/spoofing.md](docs/spoofing.md).
 - **Detection runs at a fixed 160×120**, so very small or very distant faces are missed; there is no
   pyramid or tiling pass (a per-request `detector_input` buys recall instead).
 - **Recognition is an O(N) scan**, and the real ceiling at large N is accuracy, not compute:
@@ -360,7 +376,7 @@ range. [docs/configuration.md](docs/configuration.md).
   `alice` and `bob`) — a regression signal, not a benchmark. There is no labeled face dataset in the
   repo; every accuracy number comes from LFW through `./facer evaluate`, run by hand.
 - **CI covers the weight-free half only, on OpenCV 4.x.** `.github/workflows/ci.yml` builds against a
-  distro OpenCV 4.x on ubuntu-24.04 and runs the seven `ctest` targets plus the config-dump and CLI
+  distro OpenCV 4.x on ubuntu-24.04 and runs the eight `ctest` targets plus the config-dump and CLI
   guards — no weights, no photos, no network, so it proves nothing about accuracy or latency. Those
   numbers stay hand-run recipes, with their commands in the repo so a reviewer repeats them instead of
   trusting them. The 5.x path is verified the same way — built and run against 5.1.0 by hand — because
@@ -384,6 +400,7 @@ the same standard: every claim names the measurement behind it.
 | [docs/configuration.md](docs/configuration.md) | precedence, the flat file format, bad input, `paths.root`, registration semantics, the gallery index, the full knobs table |
 | [docs/evaluation.md](docs/evaluation.md) | the 1:1 vs 1:N arithmetic, two LFW runs over disjoint identities, `unreachable` vs measurement resolution, how the startup self-check estimates FAR |
 | [docs/architecture.md](docs/architecture.md) | the layer chain and the namespace rule, the traps that cost real debugging time, how a change is validated |
+| [docs/spoofing.md](docs/spoofing.md) | the opt-in liveness net: what the 3-logit export means, the score, the measured per-face cost, the wire field, and the calibration status — including the half not done yet |
 | [docs/limitations.md](docs/limitations.md) | the complete list, including the pinned detector export's unreliable last level and how `PriorBox::decode` contains it |
 
 ---
@@ -416,7 +433,7 @@ on an upward include, an unqualified project include, or a `src/**/*.cpp` that i
 outside it.
 
 ```sh
-cd build && ctest --output-on-failure     # 7 targets, 0.9 s, no weights required
+cd build && ctest --output-on-failure     # 8 targets, 1.1 s, no weights required
 ./facer --help                             # every command, and '--dump-config' for every knob
 ```
 

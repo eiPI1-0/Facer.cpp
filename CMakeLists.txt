@@ -38,6 +38,7 @@ add_library(facer_core STATIC
     src/core/utils.cpp
     src/core/engine.cpp
     src/core/face_tracker.cpp
+    src/core/spoof.cpp
 )
 target_include_directories(facer_core PUBLIC ${FACER_ROOT}/src)
 target_link_libraries(facer_core PUBLIC facer_common ${OpenCV_LIBS})
@@ -134,6 +135,12 @@ if(FACEREC_BUILD_TESTS)
     add_executable(preprocess tests/preprocess.cpp)
     target_link_libraries(preprocess PRIVATE facer_core)
     add_test(NAME preprocess COMMAND preprocess)
+
+    # spoofing 的纯函数部分：裁剪几何、门槛语义、判定缓存、线协议（PLAN.md §14）。
+    # 不需要权重：错的不是分数（那由模型决定），是分数前后的那几行代码。
+    add_executable(spoofing tests/spoofing.cpp)
+    target_link_libraries(spoofing PRIVATE facer_app)
+    add_test(NAME spoofing COMMAND spoofing)
 
     # dnn.backend 的词表 + 能力闸门。一个后端"设了不生效"本来是无事的（OpenCV 5.1 对缺失的
     # backend 只打一行 CV_LOG_WARNING，然后继续在 CPU 上跑），所以"这个构建没有它必须抛"要在

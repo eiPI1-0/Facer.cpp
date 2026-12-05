@@ -52,7 +52,8 @@ void draw(cv::Mat& img,
           const std::vector<Face>& faces,
 	  const int rfactor,
           const std::vector<char>* measured,
-          const std::vector<std::string>* text) {
+          const std::vector<std::string>* text,
+          const std::vector<char>* liveness) {
 
     const int thickness = 2;
     const cv::Scalar bbox_color = {  0, 255,   0};   // 有检测支撑
@@ -71,12 +72,13 @@ void draw(cv::Mat& img,
     };
     for (auto i = 0; i < faces.size(); ++i) {
         const bool predicted = measured && i < measured->size() && !(*measured)[i];
+        const bool spoofed = liveness && i < liveness->size() && (*liveness)[i] == 2;
         // draw bbox
         cv::rectangle(img,
                       point2f2point(faces[i].bbox.top_left, rfactor),
                       point2f2point(faces[i].bbox.bottom_right, rfactor),
-                      predicted ? pred_color : bbox_color,
-                      predicted ? thickness - 1 : thickness);
+                      spoofed ? cv::Scalar(0, 0, 255) : (predicted ? pred_color : bbox_color),
+                      spoofed ? thickness : (predicted ? thickness - 1 : thickness));
         // 框角那一行字：调用方给了 text 就用给的，没给就打检测置信度（旧行为）。
         // "这行字是什么意思"故意不在 core 里决定 —— 它不认识身份分数，只负责按 rfactor
         // 把检测坐标映射上屏（见 utils.hpp 的说明）。

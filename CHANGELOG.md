@@ -33,6 +33,22 @@ than a strict versioning scheme.
 
 ### Added
 
+- **可选的活体检测（spoofing）：`spoof.enabled` + 第三个网络 MiniFASNet V2。** 一张脸匹配上库只
+  回答"是谁"，不回答"在不在镜头前"。`spoof.enabled=1` 时每张实测脸多跑一次
+  `models/MiniFASNetV2.onnx`（yakhyo/face-anti-spoofing 的 3-logit 导出，`get_models.sh` 抓取并
+  `--check` 校验）：分数是 real-vs-best-attack 的 margin（`[-1,1]`，+1 = 一致判真），`spoof.thresh`
+  默认 `0.0` 即上游的 argmax==Real——开关改变的是可见性，不是行为，直到校准阈值出现。裁剪契约与
+  上游 `_crop_face` 逐像素一致（bbox 中心 ×2.7、clamp 到图内、不 pad；80×80 输入固定，81×81 被
+  Gemm 拒）。线协议：三个外壳共用一个序列化点，有判定才带
+  `"liveness":{"score":…,"live":…}`，关掉时字段缺席（不是编造的 0）；demo 里假脸红框 +
+  `spoof <score>` 标签、legend 说明规则，判定按轨迹 id 缓存（实测帧覆盖**包括假判定**，外推帧
+  沿用，超 `max_lost` 作废）。实测开销：classify 中位 **0.79 ms/脸**（p90 0.81，n=60；对比 embed
+  5.94 ms，即 +11.5%），demo 静图源首帧 13.79 → 16.06 ms（+2.3 ms 是一次性网络初始化，不是
+  稳态）。校准状态如实写：随仓库发的 23 人语料 66 张照片里 **48 张分数 < 0** —— 历史黑白肖像带
+  印刷纹理，而模型训练域是现代摄影（同一身份内照片逐张分裂），所以这个语料上开默认阈值会把多数
+  注册照判假；重放校准（手机屏 / 打印照对镜头）等物理介质，命令与表格都在 `docs/spoofing.md`。
+  ctest 加第 8 个 target `spoofing`（裁剪几何、门槛语义、缓存覆盖、线协议在场/缺席，不需要权重）。
+
 - **`dnn.backend` 扩到七项，并且"这个 OpenCV 构建没有它"从此硬停：
   `cpu | cuda | openvino | npu | opencl | opencl_fp16 | vulkan`。** 起因是"vulkan 没编进 OpenCV，
   但我们得支持它，以后再编一个 vulkan 版的"，随后又补了一句"还有一个 NPU target 可以加"。五件事：
