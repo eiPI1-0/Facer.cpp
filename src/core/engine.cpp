@@ -170,6 +170,12 @@ cv::Mat align_face(const cv::Mat& face_roi,
         return {};
     }
 
+    // 沉默假设：模板按 output_size 逐轴缩放（fx/fy 可以不等），而下面的
+    // fit_similarity 只拟合"旋转 + 均匀缩放 + 平移"（4 自由度）。output_size 宽≠高
+    // 时模板被各向异性拉伸、拟合却是各向同性的，残差会变大 —— 对齐仍然工作，
+    // 只是悄悄变成近似。当前所有调用方传的都是 extractor.inputSize()（方形，契约
+    // 如此），所以这条路径今天不会触发；哪天接入非方形输出的嵌入模型，要么这里
+    // 改用 min(fx, fy) 保持模板方形，要么把拟合升级到带各向异性缩放的仿射。
     const float fx = static_cast<float>(output_size.width) / 112.0f;
     const float fy = static_cast<float>(output_size.height) / 112.0f;
     std::array<cv::Point2f, 5> dst;
