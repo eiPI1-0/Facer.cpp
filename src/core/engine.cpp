@@ -423,6 +423,12 @@ cv::Mat face_blob(const std::vector<cv::Mat>& imgs, const cv::Size& input_shape,
 cv::Mat FeatureExtractor::extract(const cv::Mat& img) const {
     cv::Mat output;
     model.setInput(face_blob({img}, input_shape, preprocess_));
+    // copyTo 的深拷贝是**有意的防御**，不是浪费：forward() 返回 Mat 的所有权契约
+    // 跨引擎/版本没有文档保证 —— 5.1 的 graph engine 实测稳定（两次提取后第一个
+    // 特征的范数不变，harness 验证过），但 4.x 经典引擎未验证，而 CI 跑的是发行版
+    // 4.x。特征是要逃给调用方缓存/比较的，一次 512-float 的 memcpy（µs 级，相对
+    // 5.94 ms 的 embed 可忽略）换"调用方永远持有自己的副本"，值。不要"优化"成
+    // move 或直接返回 forward()。
     model.forward().copyTo(output);
     return output;
 }
