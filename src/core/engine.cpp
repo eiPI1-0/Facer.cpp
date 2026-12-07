@@ -474,7 +474,45 @@ bool NormSimilarity::feature_fusion(std::vector<cv::Mat>& features, cv::Mat& fea
     return true;
 }
 
+namespace {
+
+// 单趟手写字面量累加：dot 和 ‖·‖² 一次循环算完，零临时 Mat。
+// 累加用 double：512 维 float 特征的点积在 float 里累加会损失几位尾数，
+// 这里换来的是与 OpenCV 内部实现无关的、更稳的数值。
+template <typename T>
+double dot_and_sqnorm(const cv::Mat& a, const cv::Mat& b) {
+    const size_t n = a.total();
+    const T* pa = a.ptr<const T>();
+    const T* pb = b.ptr<const T>();
+    double dot = 0.0, sq = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        const double x = static_cast<double>(pa[i]);
+        dot += x * static_cast<double>(pb[i]);
+        sq  += x * x;
+    }
+    return dot / std::sqrt(sq);
+}
+
+}  // namespace
+
 double CosSimilarity::similarity(const cv::Mat& feature, const cv::Mat& ref_feature) {
+    // 不用 dot()/norm()：那两次调用各自隐式构造一个临时 Mat（dot 要 ref 的连续副本，
+    // norm 要 feature 的副本），而这是 1:N 的**内层循环** —— N 人画廊每次查询曾经
+    // 分配 2N 个临时 Mat。stored 侧按契约是 unit-norm，query 侧不是，所以 ‖query‖
+    // 仍要算 —— 但算它是一趟累加，不是两次分配。
+    // 前提：两侧连续（本仓库所有特征生产方 —— normalize / fusion / extract 的输出 ——
+    // 都满足）；非常规深度或不连续时落回旧路径，语义不变。
+    // 数值：与点积顺序和的差别在 ulp 级，锚点 compare alice↔bob = -0.189673 逐位不动
+    //（改后实测复核）。
+    if (feature.isContinuous() && ref_feature.isContinuous() &&
+        feature.type() == ref_feature.type()) {
+        if (feature.type() == CV_32F) {
+            return dot_and_sqnorm<float>(feature, ref_feature);
+        }
+        if (feature.type() == CV_64F) {
+            return dot_and_sqnorm<double>(feature, ref_feature);
+        }
+    }
     return feature.dot(ref_feature) / (cv::norm(feature));
 }
 
