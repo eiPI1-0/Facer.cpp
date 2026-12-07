@@ -52,13 +52,12 @@ void FaceTracker::advance(Track& t) {
 // 之间跳（实测相邻帧 IoU 只有 0.37，低于旧的 0.45 匹配阈值），单靠 IoU 必然拆轨迹。
 // 位移预算随"距上次实测的帧数"放宽，因为外推误差本身就随时间累积。
 void FaceTracker::associate(const std::vector<Face>& dets) {
-    struct Pair {
-        float score;
-        size_t d;
-        size_t t;
-    };
-    std::vector<Pair> pairs;
-    pairs.reserve(dets.size() * tracks_.size());
+    // 成员缓冲复用：reserve 只增不减，clear/assign/fill 重置内容（见头文件注释）。
+    const size_t need_pairs = dets.size() * tracks_.size();
+    if (pair_buf_.capacity() < need_pairs) {
+        pair_buf_.reserve(need_pairs);
+    }
+    pair_buf_.clear();
 
     for (size_t d = 0; d < dets.size(); ++d) {
         const cv::Rect2f db(dets[d].bbox.top_left.x, dets[d].bbox.top_left.y,
@@ -79,11 +78,11 @@ void FaceTracker::associate(const std::vector<Face>& dets) {
             if (i < p_.iou_threshold && s_dist <= 0.f) {
                 continue;
             }
-            pairs.push_back({std::max(i, s_dist), d, t});
+            pair_buf_.push_back({std::max(i, s_dist), d, t});
         }
     }
 
-    std::sort(pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) {
+    std::sort(pair_buf_.begin(), pair_buf_.end(), [](const AssocPair& a, const AssocPair& b) {
         if (a.score != b.score) return a.score > b.score;
         if (a.d != b.d) return a.d < b.d;
         return a.t < b.t;
@@ -92,25 +91,26 @@ void FaceTracker::associate(const std::vector<Face>& dets) {
     // 注意：下面会往 tracks_ 追加新轨迹，所以所有按轨迹下标索引的表都要按"进入本函数
     // 时的轨迹数"来定尺寸并只遍历这一段，否则新加的行会越界读。
     const size_t ntracks = tracks_.size();
-    std::vector<char> det_used(dets.size(), 0), tr_used(ntracks, 0);
-    std::vector<size_t> match(ntracks, SIZE_MAX);          // 轨迹 -> 检测
-    for (const Pair& pr : pairs) {
-        if (det_used[pr.d] || tr_used[pr.t]) {
+    det_used_.assign(dets.size(), 0);
+    tr_used_.assign(ntracks, 0);
+    match_buf_.assign(ntracks, SIZE_MAX);                  // 轨迹 -> 检测
+    for (const AssocPair& pr : pair_buf_) {
+        if (det_used_[pr.d] || tr_used_[pr.t]) {
             continue;
         }
-        det_used[pr.d] = 1;
-        tr_used[pr.t]  = 1;
-        match[pr.t]    = pr.d;
+        det_used_[pr.d] = 1;
+        tr_used_[pr.t]  = 1;
+        match_buf_[pr.t] = pr.d;
     }
 
     // 命中：更新速度/几何。速度必须是"每帧"位移：外推是纯平移，所以上次实测的中心
     // 就是当前预测中心回退 velocity*age —— 不需要额外存 last_det_center，也就没有
     // "把它跟着预测往前推、导致速度退化成预测残差"的那类错误。
     for (size_t t = 0; t < ntracks; ++t) {
-        if (match[t] == SIZE_MAX) {
+        if (match_buf_[t] == SIZE_MAX) {
             continue;
         }
-        const Face& fd = dets[match[t]];
+        const Face& fd = dets[match_buf_[t]];
         Track& tr = tracks_[t];
 
         const cv::Rect2f db(fd.bbox.top_left.x, fd.bbox.top_left.y,
@@ -137,7 +137,7 @@ void FaceTracker::associate(const std::vector<Face>& dets) {
     for (size_t d = 0; d < dets.size(); ++d) {
         bool used = false;
         for (size_t t = 0; t < ntracks; ++t) {
-            if (match[t] == d) { used = true; break; }
+            if (match_buf_[t] == d) { used = true; break; }
         }
         if (used) {
             continue;
@@ -159,11 +159,11 @@ void FaceTracker::associate(const std::vector<Face>& dets) {
 // 这一步保证"一个脸至多一条轨迹"是硬性质而不是运气。保留证据更强的那条：
 // 本帧有检测支撑优先，其次命中次数，再次分数。
 void FaceTracker::dedup() {
-    std::vector<char> dead(tracks_.size(), 0);
+    dead_buf_.assign(tracks_.size(), 0);
     for (size_t a = 0; a < tracks_.size(); ++a) {
-        if (dead[a]) continue;
+        if (dead_buf_[a]) continue;
         for (size_t b = a + 1; b < tracks_.size(); ++b) {
-            if (dead[b]) continue;
+            if (dead_buf_[b]) continue;
             const Track& A = tracks_[a];
             const Track& B = tracks_[b];
             const float i = iou(A.box, B.box);
@@ -176,11 +176,11 @@ void FaceTracker::dedup() {
             const bool a_fresh = (A.age == 0), b_fresh = (B.age == 0);
             const bool keep_a = std::tie(a_fresh, A.hits, A.score) >
                                 std::tie(b_fresh, B.hits, B.score);
-            dead[keep_a ? b : a] = 1;
+            dead_buf_[keep_a ? b : a] = 1;
         }
     }
-    for (size_t i = dead.size(); i-- > 0;) {          // 从后往前删，前面的下标保持有效
-        if (dead[i]) {
+    for (size_t i = dead_buf_.size(); i-- > 0;) {      // 从后往前删，前面的下标保持有效
+        if (dead_buf_[i]) {
             tracks_.erase(tracks_.begin() + long(i));
         }
     }

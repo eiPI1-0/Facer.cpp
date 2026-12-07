@@ -82,6 +82,20 @@ private:
     void prune(const cv::Size& bounds);
     void build_views();
 
+    // associate()/dedup() 的每帧工作表。update() 每帧都跑，这四张表曾经每帧
+    // 重新堆分配；现在常驻成员，每帧只做 clear/assign/fill 重置内容 —— 容量够
+    // 之后零 malloc。注意：它们只在 associate()/dedup() 内部存活，不跨函数共享，
+    // 所以复用不需要额外的生命周期约定。
+    struct AssocPair {
+        float score;
+        size_t d;
+        size_t t;
+    };
+    std::vector<AssocPair> pair_buf_;
+    std::vector<char> det_used_, tr_used_;
+    std::vector<size_t> match_buf_;
+    std::vector<char> dead_buf_;
+
     std::vector<Track> tracks_;
     std::vector<TrackView> views_;
     Params p_;
