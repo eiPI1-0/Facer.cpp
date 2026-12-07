@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 #include "app/api.hpp"
@@ -24,6 +25,10 @@ public:
 
     // 借出一个 Pipeline；超时返回 nullptr。
     Pipeline* acquire(std::chrono::milliseconds timeout);
+    // 归还。传入不属于本池的指针、或当前未借出的指针（重复归还）是编程错误：
+    // 抛 cv::Exception 而不是静默忽略 —— 静默的后果是那条 pipeline 永远"_busy"，
+    // 表现为日后无缘无故的 503；而重复归还若只把下标多推进一次空闲栈，后果更隐蔽：
+    // 两个 worker 同时在同一个 Net 上 forward，症状是偶发错分数而不是崩溃。
     void release(Pipeline* p);
 
     size_t size() const { return pipelines_.size(); }
@@ -43,9 +48,15 @@ public:
 
 private:
     std::vector<std::unique_ptr<Pipeline>> pipelines_;
-    std::vector<bool> free_;
+    // 指针 -> 下标，构造期建好；release 据此校验"这条 pipeline 真的属于本池"。
+    std::unordered_map<const Pipeline*, size_t> index_of_;
+    // 每条 pipeline 当前是否被借出。release 校验它，杜绝重复归还把同一下标
+    // 推进空闲栈两次（那会让两个 worker 同时用同一个 Net）。
+    std::vector<char> checked_out_;
+    // 空闲下标栈：acquire 弹栈 O(1)，release 压栈。不再每次线性扫描 free_。
     std::mutex mu_;
     std::condition_variable cv_;
+    std::vector<size_t> free_;
 };
 
 // 作用域内的借出/归还，异常安全。
